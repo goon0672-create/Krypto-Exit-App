@@ -156,7 +156,7 @@ const Z = { datei: null, auszug: null, kurse: {}, kursZeit: null, offen: new Set
 // „Limit Kraken“, „auf Börse Kraken“, „x“ -> nur der Börsenname
 const boerseName = t => String(t || "").replace(/\b(limit-?order|limit|order|auf|der|börse|boerse|gesetzt|x)\b/gi, " ").replace(/\s+/g, " ").trim();
 const STATUS = {
-  senden: { r: 0, cls: "c-grau", icon: "➤", text: x => `An Börse senden: <b>${fS(x.menge)} ${esc(x.token)}</b>` },
+  senden: { r: 0, cls: "c-rot", icon: "➤", text: x => `An Börse senden: <b>${fS(x.menge)} ${esc(x.token)}</b>` },
   boerse: { r: 1, cls: "c-gelb", icon: "⚠", text: x => `Auf ${esc(boerseName(x.boerse) || "der Börse")} · Limit-Order fehlt (${fS(x.menge)} ${esc(x.token)})` },
   order:  { r: 2, cls: "c-blau", icon: "✓", text: x => `Limit-Order gesetzt (${fS(x.menge)} ${esc(x.token)})${boerseName(x.boerse) ? " · " + esc(boerseName(x.boerse)) : ""}` },
   hodl:   { r: 3, cls: "c-grau", icon: "◆", text: x => `HODL – behalten (${fS(x.menge)} ${esc(x.token)})` },
@@ -210,7 +210,7 @@ function anzeigen() {
   const erstellt = new Date(a.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
   const todo = [
-    zaehl("senden") && `<div>➤ ${zaehl("senden")} × an Börse senden</div>`,
+    zaehl("senden") && `<div style="color:var(--rot);font-weight:600">➤ ${zaehl("senden")} × an Börse senden</div>${sendenSumme(a.exits)}`,
     zaehl("boerse") && `<div style="color:var(--gelb)">⚠ ${zaehl("boerse")} × Limit-Order setzen</div>`,
     zaehl("order") && `<div style="color:var(--blau)">✓ ${zaehl("order")} × Order gesetzt</div>`,
     zaehl("hodl") && `<div class="leise">◆ ${zaehl("hodl")} × HODL</div>`,
@@ -235,6 +235,19 @@ function anzeigen() {
   document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
     const id = b.dataset.jetzt; Z.offen.has(id) ? Z.offen.delete(id) : Z.offen.add(id); anzeigen();
   });
+}
+
+// Gesamtmenge pro Token, die an die Börse geschickt werden muss (nur Status „An Börse senden“)
+function sendenSumme(exits) {
+  const je = {};
+  exits.filter(x => x.status === "senden").forEach(x => {
+    (je[x.token] = je[x.token] || { menge: 0, nr: [] }).menge += x.menge;
+    je[x.token].nr.push("EX" + x.nr);
+  });
+  const zeilen = Object.entries(je).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!zeilen.length) return "";
+  return `<table style="margin:2px 0 6px 22px;border-collapse:collapse;font-size:13.5px;color:var(--rot)">${zeilen.map(([t, v]) =>
+    `<tr><td style="padding:1px 12px 1px 0;font-weight:600">${esc(t)}</td><td class="zahl" style="padding:1px 12px 1px 0;font-weight:600">${fS(v.menge)}</td><td style="padding:1px 0;opacity:.85">(${v.nr.length} Exit${v.nr.length === 1 ? "" : "s"}${v.nr.length > 1 ? " · " + [...new Set(v.nr)].sort().join(", ") : ": " + v.nr[0]})</td></tr>`).join("")}</table>`;
 }
 
 function exitKarte(x, r) {
