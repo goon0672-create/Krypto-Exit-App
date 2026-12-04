@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Exits">
+<meta name="theme-color" content="#1f6f5c">
+<title>Exits in Reichweite</title>
+<!-- Krypto Exit-App · Handy-Seite (ab v1.0.43). Zeigt nur die Exits in Reichweite aus dem verschlüsselten Auszug der App.
+     Die Daten liegen verschlüsselt im Zweig „daten“ dieses Repositorys und werden erst hier im Browser mit dem Passwort
+     entschlüsselt. Kurse kommen live von Kraken, Bitvavo oder OKX. Nur Anzeige, keine Anlageberatung. -->
+<style>
+  :root{--bg:#f4f6f5;--karte:#fff;--text:#1d2420;--text2:#5c665f;--text3:#8a948d;--linie:#e1e6e3;
+    --gruen:#1f6f5c;--gruen-bg:#e3f1eb;--gelb:#8a5a00;--gelb-bg:#fdf1d6;--blau:#1f5fa8;--blau-bg:#e4eefa;
+    --rot:#b4402f;--rot-bg:#fbe9e6;--grau-bg:#eef1ef}
+  @media (prefers-color-scheme: dark){:root{--bg:#121614;--karte:#1b201d;--text:#e6ebe7;--text2:#a8b2ab;--text3:#78837c;
+    --linie:#2c332f;--gruen:#5fc7a6;--gruen-bg:#183a30;--gelb:#f0c25a;--gelb-bg:#3a2f12;--blau:#7fb0ee;--blau-bg:#18283d;
+    --rot:#f08a7a;--rot-bg:#3d1f1a;--grau-bg:#252b28}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
+  main{max-width:520px;margin:0 auto}
+  h1{font-size:19px;font-weight:600;margin:0}
+  .leise{color:var(--text2)} .klein{font-size:12px} .mini{font-size:11.5px;color:var(--text3)}
+  .karte{background:var(--karte);border:1px solid var(--linie);border-radius:14px;padding:12px 14px;margin-top:10px}
+  .kopf{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  button{font:inherit;border-radius:10px;border:1px solid var(--linie);background:var(--karte);color:var(--text);padding:9px 14px;cursor:pointer}
+  button.haupt{background:var(--gruen);border-color:var(--gruen);color:#fff;width:100%;font-weight:600}
+  input[type=password]{font:inherit;width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--linie);background:var(--karte);color:var(--text)}
+  .summe{background:var(--gruen-bg);color:var(--gruen);border:0}
+  .summe .gross{font-size:24px;font-weight:650}
+  .chip{font-size:12px;padding:2px 9px;border-radius:999px;white-space:nowrap}
+  .c-gruen{background:var(--gruen-bg);color:var(--gruen)} .c-gelb{background:var(--gelb-bg);color:var(--gelb)}
+  .c-blau{background:var(--blau-bg);color:var(--blau)} .c-grau{background:var(--grau-bg);color:var(--text2)} .c-rot{background:var(--rot-bg);color:var(--rot)}
+  .status{display:flex;gap:8px;align-items:center;font-size:13.5px;border-radius:9px;padding:7px 9px;margin:8px 0 6px}
+  .zeile{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:2px 0}
+  .zeile span:first-child{color:var(--text2)} .zahl{font-variant-numeric:tabular-nums;text-align:right}
+  .ziel{display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;padding-top:6px;border-top:1px solid var(--linie)}
+  .ziel b{font-size:18px}
+  .jetzt-knopf{width:100%;display:flex;justify-content:space-between;margin-top:8px;font-size:13.5px;color:var(--text2);padding:8px 10px}
+  .jetzt{background:var(--grau-bg);border-radius:10px;padding:8px 10px;margin-top:6px}
+  .pos{color:var(--gruen)} .neg{color:var(--rot)}
+  .fehler{color:var(--rot);font-size:13.5px;margin-top:8px}
+  .todo div{display:flex;gap:8px;align-items:center;font-size:13.5px;padding:1px 0}
+  .logo{width:56px;height:56px;border-radius:50%;background:var(--gruen-bg);color:var(--gruen);display:flex;align-items:center;justify-content:center;font-weight:700;margin:0 auto 12px}
+  .drehen{display:inline-block;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+"use strict";
+// ---------------------------------------------------------------- Einstellungen (Repository aus der Adresse)
+const P = new URLSearchParams(location.search);
+function repoErmitteln() {
+  if (P.get("repo")) return P.get("repo");
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+  const teil = location.pathname.split("/").filter(Boolean)[0];
+  if (m && teil) return m[1] + "/" + teil;
+  if (m) return m[1] + "/" + m[1] + ".github.io";
+  return localStorage.getItem("kea_handy_repo") || "";
+}
+const REPO = repoErmitteln();
+const DATEI = "exit-daten.json", ZWEIG = "daten";
+const SPEICHER = "kea_handy_schluessel_" + REPO;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// ---------------------------------------------------------------- Zahlen wie in der App (österreichisches Format)
+const NF = (a, b) => new Intl.NumberFormat("de-AT", { minimumFractionDigits: a, maximumFractionDigits: b });
+const fZ = (v, d = 2) => v == null || !isFinite(v) ? "–" : NF(d, d).format(v);
+let W = "€";
+const fB = v => v == null || !isFinite(v) ? "–" : fZ(v, 2) + " " + W;
+const kursStellen = v => { const a = Math.abs(v || 0); return a >= 1000 ? 2 : a >= 1 ? 2 : a >= 0.1 ? 4 : a >= 0.001 ? 5 : 8; };
+const fK = v => v == null || !isFinite(v) ? "–" : NF(2, kursStellen(v)).format(v) + " " + W;
+const fS = v => { const a = Math.abs(v || 0); return NF(0, a >= 1000 ? 2 : a >= 1 ? 4 : 6).format(v || 0); };
+const fP = v => v == null || !isFinite(v) ? "–" : fZ(v, 1) + " %";
+const uhr = d => d.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+const datumZeit = d => d.toLocaleDateString("de-AT", { day: "2-digit", month: "2-digit" }) + " " + uhr(d);
+
+// ---------------------------------------------------------------- Entschlüsseln (wie in der App: PBKDF2 + HMAC-SHA256)
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64aus = u => btoa(String.fromCharCode(...u));
+async function schluesselAus(passwort, salt, runden) {
+  const basis = await crypto.subtle.importKey("raw", new TextEncoder().encode(passwort), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: runden }, basis, 512));
+}
+const hmacKey = k => crypto.subtle.importKey("raw", k, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+async function entschluesseln(datei, k) {
+  const salt = b64(datei.salt), nonce = b64(datei.nonce), ct = b64(datei.daten), pruef = b64(datei.pruef);
+  const kPruef = await hmacKey(k.slice(32)), kVer = await hmacKey(k.slice(0, 32));
+  const nachricht = new Uint8Array(4 + salt.length + nonce.length + ct.length);
+  nachricht.set(new TextEncoder().encode("kea1")); nachricht.set(salt, 4); nachricht.set(nonce, 4 + salt.length); nachricht.set(ct, 4 + salt.length + nonce.length);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", kPruef, nachricht));
+  if (mac.length !== pruef.length || mac.some((b, i) => b !== pruef[i])) throw new Error("PASSWORT");
+  const aus = new Uint8Array(ct.length);
+  for (let i = 0, block = 0; i < ct.length; block++) {
+    const z = new Uint8Array(nonce.length + 4); z.set(nonce); new DataView(z.buffer).setUint32(nonce.length, block);
+    const strom = new Uint8Array(await crypto.subtle.sign("HMAC", kVer, z));
+    for (let j = 0; j < 32 && i < ct.length; j++, i++) aus[i] = ct[i] ^ strom[j];
+  }
+  return JSON.parse(new TextDecoder().decode(aus));
+}
+
+// ---------------------------------------------------------------- Auszug von GitHub holen
+async function mitZeit(url, ms = 10000, opt = {}) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try { return await fetch(url, { ...opt, signal: c.signal, cache: "no-store" }); } finally { clearTimeout(t); }
+}
+async function auszugHolen() {
+  if (!REPO) throw new Error("Repository unbekannt. Seite über deine GitHub-Adresse öffnen (…github.io/name/) oder ?repo=benutzer/name anhängen.");
+  try {
+    const r = await mitZeit(`https://api.github.com/repos/${REPO}/contents/${DATEI}?ref=${ZWEIG}&t=${Date.now()}`, 10000,
+      { headers: { Accept: "application/vnd.github+json" } });
+    if (r.status === 404) throw new Error("NEU");
+    if (r.ok) { const j = await r.json(); return JSON.parse(new TextDecoder().decode(b64(j.content.replace(/\s/g, "")))); }
+  } catch (e) { if (e.message === "NEU") throw new Error("Noch kein Auszug vorhanden. In der App unter Einstellungen → Handy-Seite „Jetzt ans Handy senden“ drücken."); }
+  const r = await mitZeit(`https://raw.githubusercontent.com/${REPO}/${ZWEIG}/${DATEI}?t=${Date.now()}`);   // Ersatzweg
+  if (!r.ok) throw new Error(r.status === 404 ? "Noch kein Auszug vorhanden. In der App „Jetzt ans Handy senden“ drücken." : "GitHub nicht erreichbar (" + r.status + ").");
+  return r.json();
+}
+
+// ---------------------------------------------------------------- Live-Kurse (Kraken, sonst Bitvavo, sonst OKX)
+const KRAKEN_NAME = { BTC: "XBT", DOGE: "XDG" };
+async function kursKraken(sym, wc) {
+  const paar = (KRAKEN_NAME[sym] || sym) + wc;
+  const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker?pair=" + paar, 8000)).json();
+  if (j.error && j.error.length) throw new Error(j.error[0]);
+  const v = Object.values(j.result || {})[0]; const p = v && +v.c[0]; if (!(p > 0)) throw new Error("kein Kurs"); return p;
+}
+async function kursBitvavo(sym, wc) {
+  if (wc !== "EUR") throw new Error("nur EUR");
+  const j = await (await mitZeit(`https://api.bitvavo.com/v2/ticker/price?market=${sym}-EUR`, 8000)).json();
+  const p = +j.price; if (!(p > 0)) throw new Error("kein Kurs"); return p;
+}
+async function kursOkx(sym, wc) {
+  const j = await (await mitZeit(`https://www.okx.com/api/v5/market/ticker?instId=${sym}-${wc === "EUR" ? "EUR" : "USDT"}`, 8000)).json();
+  const p = +(j.data && j.data[0] && j.data[0].last); if (!(p > 0)) throw new Error("kein Kurs"); return p;
+}
+async function liveKurs(sym, wc) {
+  for (const [name, f] of [["Kraken", kursKraken], ["Bitvavo", kursBitvavo], ["OKX", kursOkx]]) {
+    try { return { kurs: await f(sym, wc), quelle: name }; } catch { /* nächste Börse */ }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- Zustand und Rechnen
+const Z = { datei: null, auszug: null, kurse: {}, kursZeit: null, offen: new Set(), laedt: false, fehler: "" };
+// „Limit Kraken“, „auf Börse Kraken“, „x“ -> nur der Börsenname
+const boerseName = t => String(t || "").replace(/\b(limit-?order|limit|order|auf|der|börse|boerse|gesetzt|x)\b/gi, " ").replace(/\s+/g, " ").trim();
+const STATUS = {
+  senden: { r: 0, cls: "c-grau", icon: "➤", text: x => `An Börse senden: <b>${fS(x.menge)} ${esc(x.token)}</b>` },
+  boerse: { r: 1, cls: "c-gelb", icon: "⚠", text: x => `Auf ${esc(boerseName(x.boerse) || "der Börse")} · Limit-Order fehlt (${fS(x.menge)} ${esc(x.token)})` },
+  order:  { r: 2, cls: "c-blau", icon: "✓", text: x => `Limit-Order gesetzt (${fS(x.menge)} ${esc(x.token)})${boerseName(x.boerse) ? " · " + esc(boerseName(x.boerse)) : ""}` },
+  hodl:   { r: 3, cls: "c-grau", icon: "◆", text: x => `HODL – behalten (${fS(x.menge)} ${esc(x.token)})` },
+};
+function rechnen(x) {
+  const live = Z.kurse[x.token];
+  const kurs = live ? live.kurs : x.kurs_pc;
+  const abstand = kurs > 0 ? (kurs < x.ziel_kurs ? (x.ziel_kurs / kurs - 1) * 100 : 0) : x.abstand_pc;
+  const ueber = kurs >= x.ziel_kurs ? (kurs / x.ziel_kurs - 1) * 100 : 0;
+  const satz = Z.auszug.steuersatz / 100;
+  const einsatz = x.jetzt && x.jetzt.einsatz != null ? x.jetzt.einsatz : x.menge * x.kaufkurs;
+  const pfl = x.jetzt && x.jetzt.steuerpflichtig != null ? x.jetzt.steuerpflichtig : x.ziel.steuerpflichtig;
+  const wert = x.menge * kurs, gewinn = wert - einsatz, steuer = pfl && gewinn > 0 ? gewinn * satz : 0;
+  return { kurs, live: !!live, abstand, ueber, jetzt: { wert, einsatz, gewinn, steuer, netto: wert - steuer, rein: gewinn - steuer, pfl } };
+}
+
+// ---------------------------------------------------------------- Anzeige
+function anmeldenZeigen(meldung = "") {
+  $("#app").innerHTML = `<div style="text-align:center;padding:48px 8px 0">
+    <div class="logo">WL</div><h1>Exits in Reichweite</h1>
+    <div class="leise klein" style="margin:4px 0 26px">Krypto Exit-App · Handy-Auszug</div></div>
+    <div class="karte"><form id="anm"><label class="leise klein" for="pw">🔒 Passwort</label>
+      <input type="password" id="pw" autocomplete="current-password" style="margin-top:6px" required>
+      <label class="leise klein" style="display:flex;gap:8px;align-items:center;margin:12px 0 14px"><input type="checkbox" id="merken" checked> Auf diesem Handy merken</label>
+      <button class="haupt" id="los" type="submit">Öffnen</button>
+      <div class="fehler" id="anmFehler">${esc(meldung)}</div></form></div>
+    <p class="mini" style="text-align:center;margin-top:22px">Die Daten sind verschlüsselt und werden nur auf diesem Handy entschlüsselt.<br>Repository: ${esc(REPO || "unbekannt")}</p>`;
+  $("#anm").onsubmit = async ev => {
+    ev.preventDefault();
+    const k = $("#los"); k.disabled = true; k.textContent = "Wird geöffnet …"; $("#anmFehler").textContent = "";
+    try {
+      if (!Z.datei) Z.datei = await auszugHolen();
+      const sch = await schluesselAus($("#pw").value, b64(Z.datei.salt), Z.datei.runden);
+      Z.auszug = await entschluesseln(Z.datei, sch);
+      if ($("#merken").checked) localStorage.setItem(SPEICHER, JSON.stringify({ salt: Z.datei.salt, k: b64aus(sch) }));
+      Z.k = sch; anzeigen(); kurseHolen();
+    } catch (e) {
+      $("#anmFehler").textContent = e.message === "PASSWORT" ? "Passwort falsch." : e.message;
+      k.disabled = false; k.textContent = "Öffnen";
+    }
+  };
+  setTimeout(() => $("#pw") && $("#pw").focus(), 50);
+}
+
+function anzeigen() {
+  const a = Z.auszug; W = a.waehrung || "€";
+  const liste = a.exits.map(x => ({ x, r: rechnen(x) }))
+    .sort((p, q) => (STATUS[p.x.status] || STATUS.senden).r - (STATUS[q.x.status] || STATUS.senden).r || p.r.abstand - q.r.abstand);
+  const sum = k => a.exits.reduce((s, x) => s + (x.ziel[k] || 0), 0);
+  const zaehl = s => a.exits.filter(x => x.status === s).length;
+  const erstellt = new Date(a.erstellt), alt = (Date.now() - erstellt) / 3600e3;
+  const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
+  const todo = [
+    zaehl("senden") && `<div>➤ ${zaehl("senden")} × an Börse senden</div>`,
+    zaehl("boerse") && `<div style="color:var(--gelb)">⚠ ${zaehl("boerse")} × Limit-Order setzen</div>`,
+    zaehl("order") && `<div style="color:var(--blau)">✓ ${zaehl("order")} × Order gesetzt</div>`,
+    zaehl("hodl") && `<div class="leise">◆ ${zaehl("hodl")} × HODL</div>`,
+  ].filter(Boolean).join("");
+  $("#app").innerHTML = `
+    <div class="kopf"><h1>${a.exits.length} Exit${a.exits.length === 1 ? "" : "s"} in Reichweite</h1>
+      <button id="neu" aria-label="Aktualisieren" title="Aktualisieren"><span class="${Z.laedt ? "drehen" : ""}">↻</span></button></div>
+    <div class="mini">Auszug vom PC: ${datumZeit(erstellt)}${alt > 2 ? ` <span class="neg">· älter als ${Math.floor(alt)} Std. – PC aus?</span>` : ""}
+      · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
+    ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
+    ${a.exits.length ? `
+    <div class="karte summe"><div class="klein">Wenn alle Exits am Ziel verkauft werden</div>
+      <div class="gross">${fB(sum("netto"))} netto</div>
+      <div class="klein">Wert ${fB(sum("brutto"))} · Steuer ${fB(sum("steuer"))} · Reingewinn ${fB(sum("reingewinn"))}</div></div>
+    <div class="karte todo"><div style="font-weight:600;font-size:14px;margin-bottom:4px">Noch zu tun</div>${todo}</div>
+    ${liste.map(({ x, r }) => exitKarte(x, r)).join("")}`
+    : `<div class="karte leise">Gerade ist kein Exit in Reichweite (Grenze ${fZ(a.grenze, 0)} % bis Ziel).</div>`}
+    <div class="kopf mini" style="margin-top:16px"><span>Nur Anzeige, keine Anlageberatung · Steuer ${fZ(a.steuersatz, 1)} %</span>
+      <button id="ab" style="padding:4px 10px;font-size:12px">Abmelden</button></div>`;
+  $("#neu").onclick = () => allesNeu();
+  $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
+  document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
+    const id = b.dataset.jetzt; Z.offen.has(id) ? Z.offen.delete(id) : Z.offen.add(id); anzeigen();
+  });
+}
+
+function exitKarte(x, r) {
+  const st = STATUS[x.status] || STATUS.senden;
+  const chip = r.abstand === 0 ? `<span class="chip c-gruen">Ziel erreicht${r.ueber > 0.05 ? " +" + fP(r.ueber) : ""}</span>`
+    : `<span class="chip c-gelb">noch ${fP(r.abstand)}</span>`;
+  const offen = Z.offen.has(x.id), j = r.jetzt;
+  return `<div class="karte">
+    <div class="kopf"><b>${esc(x.token)} · EX${x.nr}</b>${chip}</div>
+    <div class="status ${st.cls}"><span>${st.icon}</span><span>${st.text(x)}</span></div>
+    <div class="zeile"><span>Kurs jetzt / Ziel</span><span class="zahl">${fK(r.kurs)}${r.live ? "" : "*"} / ${fK(x.ziel_kurs)}</span></div>
+    <div class="ziel"><span class="leise klein">Netto am Ziel</span><b class="zahl">${fB(x.ziel.netto)}</b></div>
+    <div class="zeile"><span>Wert · Steuer</span><span class="zahl">${fB(x.ziel.brutto)} · ${x.ziel.steuerpflichtig ? fB(x.ziel.steuer) : "0 (St-fr)"}</span></div>
+    <div class="zeile"><span>Reingewinn</span><span class="zahl ${x.ziel.reingewinn >= 0 ? "pos" : "neg"}">${fB(x.ziel.reingewinn)}</span></div>
+    <button class="jetzt-knopf" data-jetzt="${esc(x.id)}" aria-expanded="${offen}"><span>Netto bei Verkauf jetzt</span><span>${offen ? "▲" : "▼"}</span></button>
+    ${offen ? `<div class="jetzt">
+      <div class="zeile"><span>Kurs jetzt</span><span class="zahl">${fK(r.kurs)}${r.live ? "" : " (vom PC)"}</span></div>
+      <div class="zeile"><span>Wert jetzt</span><span class="zahl">${fB(j.wert)}</span></div>
+      <div class="zeile"><span>Einsatz</span><span class="zahl">${fB(j.einsatz)}</span></div>
+      <div class="zeile"><span>Steuer</span><span class="zahl">${j.pfl ? fB(j.steuer) : "0 (St-fr)"}</span></div>
+      <div class="zeile"><span>Reingewinn</span><span class="zahl ${j.rein >= 0 ? "pos" : "neg"}">${fB(j.rein)}</span></div>
+      <div class="zeile" style="border-top:1px solid var(--linie);margin-top:4px;padding-top:5px"><span style="color:var(--text);font-weight:600">Netto jetzt</span><b class="zahl">${fB(j.netto)}</b></div>
+    </div>` : ""}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- Laden
+async function kurseHolen() {
+  if (!Z.auszug) return;
+  Z.laedt = true; anzeigen();
+  const wc = Z.auszug.waehrung_code || "EUR";
+  const tokens = [...new Set(Z.auszug.exits.map(x => x.token))];
+  const erg = await Promise.all(tokens.map(t => liveKurs(t, wc)));
+  tokens.forEach((t, i) => { if (erg[i]) Z.kurse[t] = erg[i]; });
+  if (erg.some(Boolean)) Z.kursZeit = new Date();
+  Z.laedt = false; anzeigen();
+}
+async function allesNeu() {
+  Z.fehler = "";
+  try {
+    const d = await auszugHolen();
+    if (Z.k && d.salt !== (Z.datei && Z.datei.salt)) { localStorage.removeItem(SPEICHER); Z.datei = d; Z.k = null; return anmeldenZeigen("Das Passwort wurde in der App geändert – bitte neu eingeben."); }
+    Z.datei = d; Z.auszug = await entschluesseln(d, Z.k);
+  } catch (e) { Z.fehler = "Auszug nicht aktualisiert: " + (e.message === "PASSWORT" ? "Passwort passt nicht mehr." : e.message); }
+  await kurseHolen();
+}
+async function start() {
+  if (!crypto.subtle) { $("#app").innerHTML = `<div class="karte fehler">Dieser Browser kann nicht entschlüsseln (nur über https://…github.io öffnen).</div>`; return; }
+  const gemerkt = JSON.parse(localStorage.getItem(SPEICHER) || "null");
+  try { Z.datei = await auszugHolen(); } catch (e) { return anmeldenZeigen(e.message); }
+  if (gemerkt && gemerkt.salt === Z.datei.salt) {
+    try { Z.k = b64(gemerkt.k); Z.auszug = await entschluesseln(Z.datei, Z.k); anzeigen(); return kurseHolen(); }
+    catch { localStorage.removeItem(SPEICHER); }
+  }
+  anmeldenZeigen(gemerkt ? "Das Passwort wurde in der App geändert – bitte neu eingeben." : "");
+}
+setInterval(() => { if (Z.auszug && document.visibilityState === "visible") kurseHolen(); }, 60000);          // Kurse jede Minute
+setInterval(() => { if (Z.auszug && document.visibilityState === "visible") allesNeu(); }, 5 * 60000);        // Auszug alle 5 Minuten
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Z.auszug) allesNeu(); });
+start();
+</script>
+</body>
+</html>
