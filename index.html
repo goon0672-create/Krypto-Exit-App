@@ -25,7 +25,7 @@
   body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
     padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
   main{max-width:520px;margin:0 auto}
-  h1{font-size:19px;font-weight:600;margin:0}
+  h1{font-size:18px;font-weight:600;margin:0;line-height:1.2}
   .leise{color:var(--text2)} .klein{font-size:12px} .mini{font-size:11.5px;color:var(--text3)}
   .karte{background:var(--karte);border:1px solid var(--linie);border-radius:14px;padding:12px 14px;margin-top:10px}
   .kopf{display:flex;justify-content:space-between;align-items:center;gap:10px}
@@ -54,6 +54,11 @@
   .glocke{display:flex;gap:6px;align-items:center;font-size:13px;padding:7px 10px}
   .glocke.an{background:var(--gruen-bg);color:var(--gruen);border-color:var(--gruen-bg)}
   .meldung{position:sticky;top:6px;z-index:5;background:var(--karte);border:1px solid var(--linie);border-radius:12px;padding:9px 12px;box-shadow:0 6px 18px rgba(0,0,0,.18);margin-bottom:8px}
+  .seg{display:flex;border:1px solid var(--linie);border-radius:10px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:7px 0;width:32px;font-size:14px;background:var(--karte);color:var(--text2)}
+  .seg button.an{background:var(--gruen-bg);color:var(--gruen);font-weight:600}
+  .ausgef{background:var(--blau-bg);color:var(--blau);border:0}
+  .ausgef .zeile span:first-child{color:var(--blau)}
   .drehen{display:inline-block;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -165,6 +170,7 @@ async function krakenAlle(wc) {
   for (const [k, v] of Object.entries(j.result || {})) {
     let m = k.match(new RegExp("^X([A-Z0-9]{3})Z" + wc + "$")), basis = m ? m[1] : k.endsWith(wc) ? k.slice(0, -wc.length) : null;
     const p = v && v.c && +v.c[0];
+    if ((k === "ZEURZUSD" || k === "EURUSD") && p > 0) Z.eurusd = p;          // für den €/$-Umschalter
     if (basis && p > 0 && !aus[name(basis)]) aus[name(basis)] = p;
   }
   return aus;
@@ -183,9 +189,90 @@ const boerseName = t => String(t || "").replace(/\b(limit-?order|limit|order|auf
 const STATUS = {
   senden: { r: 0, cls: "c-rot", icon: "➤", text: x => `An Börse senden: <b>${fS(x.menge)} ${esc(x.token)}</b>` },
   boerse: { r: 1, cls: "c-gelb", icon: "⚠", text: x => `Auf ${esc(boerseName(x.boerse) || "der Börse")} · Limit-Order fehlt (${fS(x.menge)} ${esc(x.token)})` },
-  order:  { r: 2, cls: "c-blau", icon: "✓", text: x => `Limit-Order gesetzt (${fS(x.menge)} ${esc(x.token)})${boerseName(x.boerse) ? " · " + esc(boerseName(x.boerse)) : ""}` },
+  order:  { r: 2, cls: "c-blau", icon: "✓", text: x => `Limit-Order gesetzt (${fS(x.menge)} ${esc(x.token)})${boerseName(x.boerse) ? " · " + esc(boerseName(x.boerse)) : ""}${typeof AUSGEF !== "undefined" && AUSGEF[x.id] ? " · <b>vermutlich ausgeführt</b>" : ""}` },
   hodl:   { r: 3, cls: "c-grau", icon: "◆", text: x => `HODL – behalten (${fS(x.menge)} ${esc(x.token)})` },
 };
+// ---------------------------------------------------------------- € / $ (ab Handy-Seite 04.12.2026)
+// Die App schickt alles in einer Währung. Am Handy kann umgeschaltet werden: Kurse kommen direkt in der gewählten
+// Währung, Beträge vom PC werden mit dem aktuellen EUR/USD-Kurs (Kraken, sonst EZB) umgerechnet – Richtwert.
+const WC_KEY = "kea_handy_wc_" + REPO;
+const WAHL = () => localStorage.getItem(WC_KEY) || (Z.roh && Z.roh.waehrung_code) || "EUR";
+function faktor(von, nach) {
+  if (von === nach) return 1;
+  if (!(Z.eurusd > 0)) return null;
+  return von === "EUR" ? Z.eurusd : 1 / Z.eurusd;
+}
+function auszugSetzen() {
+  const roh = Z.roh; if (!roh) return;
+  const von = roh.waehrung_code || "EUR"; let nach = WAHL(), f = faktor(von, nach);
+  Z.umrechnungFehlt = f === null;
+  if (f === null) { nach = von; f = 1; }
+  const m = v => (v == null || !isFinite(v) ? v : v * f);
+  Z.auszug = { ...roh, waehrung_code: nach, waehrung: nach === "EUR" ? "€" : "$",
+    exits: roh.exits.map(x => ({ ...x, kaufkurs: m(x.kaufkurs), ziel_kurs: m(x.ziel_kurs), kurs_pc: m(x.kurs_pc),
+      ziel: { ...x.ziel, brutto: m(x.ziel.brutto), steuer: m(x.ziel.steuer), netto: m(x.ziel.netto), reingewinn: m(x.ziel.reingewinn), einsatz: m(x.ziel.einsatz) },
+      jetzt: { ...(x.jetzt || {}), einsatz: m(x.jetzt && x.jetzt.einsatz) } })),
+    entries: (roh.entries || []).map(e => ({ ...e, entry_roh: e.entry, entry: m(e.entry), kurs_pc: m(e.kurs_pc) })) };
+  if (Z.kurseWc && Z.kurseWc !== nach) { Z.kurse = {}; Z.kursZeit = null; }
+}
+async function eurusdHolen() {
+  if (Z.eurusd > 0) return;
+  try { const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker?pair=EURUSD", 8000)).json(); const v = Object.values(j.result || {})[0]; if (v && +v.c[0] > 0) { Z.eurusd = +v.c[0]; return; } } catch { /* EZB versuchen */ }
+  try { const j = await (await mitZeit("https://api.frankfurter.app/latest?from=EUR&to=USD", 8000)).json(); if (j.rates && j.rates.USD > 0) Z.eurusd = j.rates.USD; } catch { /* ohne Umrechnung */ }
+}
+
+// ---------------------------------------------------------------- Limit-Order vermutlich ausgeführt
+// Das Handy merkt sich, ab wann es einen Exit mit „Limit-Order gesetzt“ zum ersten Mal sieht, und prüft im
+// öffentlichen Kursverlauf von Kraken, ob der Höchstkurs seitdem das Ziel erreicht hat. Nur eine Schätzung.
+const ORD_KEY = "kea_handy_order_" + REPO, AUSG_KEY = "kea_handy_ausgef_" + REPO, GES_KEY = "kea_handy_gesehen_" + REPO;
+const ladeJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || "null") || d; } catch { return d; } };
+const ORDER_SEIT = ladeJ(ORD_KEY, {}), AUSGEF = ladeJ(AUSG_KEY, {}), GESEHEN = new Set(ladeJ(GES_KEY, []));
+const limitSpeichern = () => { localStorage.setItem(ORD_KEY, JSON.stringify(ORDER_SEIT)); localStorage.setItem(AUSG_KEY, JSON.stringify(AUSGEF)); localStorage.setItem(GES_KEY, JSON.stringify([...GESEHEN])); };
+function orderMerken() {
+  const ids = new Set();
+  Z.roh.exits.filter(x => x.status === "order").forEach(x => { ids.add(x.id); if (!ORDER_SEIT[x.id]) ORDER_SEIT[x.id] = Date.now(); });
+  for (const id of Object.keys(ORDER_SEIT)) if (!ids.has(id)) { delete ORDER_SEIT[id]; delete AUSGEF[id]; GESEHEN.delete(id); }   // abgehakt oder Order weg
+  limitSpeichern();
+}
+async function limitPruefen() {
+  if (!Z.auszug || (Z.limitZeit && Date.now() - Z.limitZeit < 5 * 60000)) return;
+  Z.limitZeit = Date.now(); orderMerken();
+  const wc = Z.auszug.waehrung_code, offen = Z.auszug.exits.filter(x => x.status === "order" && !AUSGEF[x.id]);
+  const je = {}; offen.forEach(x => (je[x.token] = je[x.token] || []).push(x));
+  const neu = [];
+  for (const [sym, exits] of Object.entries(je)) {
+    const seit = Math.min(...exits.map(x => ORDER_SEIT[x.id])), tage = (Date.now() - seit) / 864e5;
+    const iv = tage <= 7 ? 15 : tage <= 30 ? 60 : 240;
+    try {
+      const j = await (await mitZeit(`https://api.kraken.com/0/public/OHLC?pair=${KRAKEN_NAME[sym] || sym}${wc}&interval=${iv}&since=${Math.floor(seit / 1000) - iv * 60}`, 10000)).json();
+      if (j.error && j.error.length) continue;
+      const kerzen = Object.entries(j.result || {}).find(([k]) => k !== "last");
+      if (!kerzen) continue;
+      for (const x of exits) {
+        const treffer = kerzen[1].find(k => k[0] * 1000 >= ORDER_SEIT[x.id] && +k[2] >= x.ziel_kurs);
+        if (treffer) { AUSGEF[x.id] = { hoch: +treffer[2], wc, zeit: treffer[0] * 1000 }; neu.push(x); }
+      }
+    } catch { /* Token nicht auf Kraken oder keine Verbindung – nächstes Mal */ }
+  }
+  limitSpeichern();
+  if (neu.length) {
+    if (BEN.an && BEN.limit) melden(neu.length === 1 ? `Limit-Order vermutlich ausgeführt: ${neu[0].token} EX${neu[0].nr}` : `${neu.length} Limit-Orders vermutlich ausgeführt`,
+      neu.slice(0, 4).map(x => `${x.token} EX${x.nr} · ${fS(x.menge)} Stück · Ziel ${fK(x.ziel_kurs)}`).join(" · "), "limit");
+    anzeigen();
+  }
+}
+function ausgefKarte() {
+  const liste = Z.auszug.exits.filter(x => x.status === "order" && AUSGEF[x.id] && !GESEHEN.has(x.id));
+  if (!liste.length) return "";
+  return `<div class="karte ausgef"><div style="font-weight:600;font-size:14px;margin-bottom:4px">✓ Limit-Order vermutlich ausgeführt</div>
+    ${liste.map(x => { const a = AUSGEF[x.id], f = faktor(a.wc, Z.auszug.waehrung_code), hoch = f === null ? null : a.hoch * f;
+      return `<div style="padding:5px 0;border-top:1px solid rgba(127,127,127,.2)">
+        <div class="kopf"><b>${esc(x.token)} · EX${x.nr} · ${fS(x.menge)} ${esc(x.token)}</b><button class="klein" data-gesehen="${esc(x.id)}" style="padding:3px 9px;font-size:12px;background:transparent;color:var(--blau);border-color:var(--blau)">Gesehen ✓</button></div>
+        <div class="zeile"><span>Hoch ${hoch === null ? "–" : fK(hoch)} ≥ Ziel ${fK(x.ziel_kurs)}</span><span>${datumZeit(new Date(a.zeit))}</span></div>
+        <div class="zeile"><span>Erlös am Ziel ca.</span><b class="zahl">${fB(x.ziel.netto)} netto</b></div></div>`; }).join("")}
+    <div class="klein" style="margin-top:4px">Geschätzt am Kursverlauf von Kraken – am PC prüfen und als verkauft abhaken.</div></div>`;
+}
+
 function rechnen(x) {
   const live = Z.kurse[x.token];
   const kurs = live ? live.kurs : x.kurs_pc;
@@ -215,7 +302,7 @@ function anmeldenZeigen(meldung = "") {
     try {
       if (!Z.datei) Z.datei = await auszugHolen();
       const sch = await schluesselAus($("#pw").value, b64(Z.datei.salt), Z.datei.runden);
-      Z.auszug = await entschluesseln(Z.datei, sch);
+      Z.roh = await entschluesseln(Z.datei, sch); auszugSetzen();
       if ($("#merken").checked) localStorage.setItem(SPEICHER, JSON.stringify({ salt: Z.datei.salt, k: b64aus(sch) }));
       Z.k = sch; anzeigen(); kurseHolen();
     } catch (e) {
@@ -255,7 +342,7 @@ function entryKarte(lage) {
 
 // ---------------------------------------------------------------- Benachrichtigungen (nur solange die Seite offen ist)
 const BEN_KEY = "kea_handy_benach_" + REPO, GEM_KEY = "kea_handy_gemeldet_" + REPO;
-const BEN = Object.assign({ an: false, entry: true, exit: true }, JSON.parse(localStorage.getItem(BEN_KEY) || "{}"));
+const BEN = Object.assign({ an: false, entry: true, exit: true, limit: true }, JSON.parse(localStorage.getItem(BEN_KEY) || "{}"));
 let GEMELDET = JSON.parse(localStorage.getItem(GEM_KEY) || "null");   // null = erster Durchlauf: nur merken, nicht melden
 const benSpeichern = () => localStorage.setItem(BEN_KEY, JSON.stringify(BEN));
 const benErlaubnis = () => !("Notification" in window) ? "fehlt" : Notification.permission;
@@ -284,13 +371,13 @@ async function melden(titel, text, tag) {
 }
 function benPruefen(liste, lage) {
   const jetzt = new Set();
-  lage.filter(e => e.unter).forEach(e => jetzt.add(`E:${e.token}:${e.entry}`));
+  lage.filter(e => e.unter).forEach(e => jetzt.add(`E:${e.token}:${e.entry_roh ?? e.entry}`));
   liste.forEach(({ x }) => jetzt.add(`X:${x.id}`));
   if (GEMELDET === null) { GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET)); return; }
   const alt = new Set(GEMELDET), neu = [...jetzt].filter(k => !alt.has(k));
   GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET));   // was herausfällt, wird später wieder gemeldet
   if (!BEN.an || !Z.kursZeit) return;
-  const ent = lage.filter(e => e.unter && neu.includes(`E:${e.token}:${e.entry}`));
+  const ent = lage.filter(e => e.unter && neu.includes(`E:${e.token}:${e.entry_roh ?? e.entry}`));
   const ex = liste.filter(({ x }) => neu.includes(`X:${x.id}`));
   if (BEN.entry && ent.length) melden(ent.length === 1 ? `Entry erreicht: ${ent[0].token}` : `Entry erreicht: ${ent.map(e => e.token).join(", ")}`,
     ent.map(e => `${e.token} ${fK(e.kurs)} ≤ Entry ${fK(e.entry)}${e.zonen ? ` (Zone ${e.zone_nr})` : ""}`).join(" · "), "entry");
@@ -305,6 +392,7 @@ function glockeHtml() {
     <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="benAn" ${BEN.an ? "checked" : ""}> <b>Benachrichtigungen an</b></label>
     <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benEntry" ${BEN.entry ? "checked" : ""}> Token fällt in den Entry-Bereich</label>
     <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benExit" ${BEN.exit ? "checked" : ""}> Exit kommt neu in Reichweite</label>
+    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benLimit" ${BEN.limit ? "checked" : ""}> Limit-Order vermutlich ausgeführt</label>
     <div class="mini" style="margin-top:6px">${st}. Kommt nur, solange diese Seite offen ist (auch im Hintergrund). Schläft das Handy länger, prüft es erst beim Öffnen wieder.</div>
     <button id="benTest" style="margin-top:8px;padding:6px 12px;font-size:13px">Test-Benachrichtigung</button></div>` : "";
 }
@@ -318,6 +406,7 @@ function glockeBinden() {
   };
   $("#benEntry").onchange = ev => { BEN.entry = ev.target.checked; benSpeichern(); };
   $("#benExit").onchange = ev => { BEN.exit = ev.target.checked; benSpeichern(); };
+  $("#benLimit").onchange = ev => { BEN.limit = ev.target.checked; benSpeichern(); };
   $("#benTest").onclick = () => melden("Test: Exits in Reichweite", "So sieht eine Benachrichtigung aus.", "test");
 }
 
@@ -332,6 +421,7 @@ function anzeigen() {
   const erstellt = new Date(a0.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
   const lage = entryLage();
+  const erreicht = liste.filter(e => e.r.abstand === 0);
   if (Z.kursZeit) benPruefen(liste, lage);
   const todo = [
     zaehl("senden") && `<div style="color:var(--rot);font-weight:600">➤ ${zaehl("senden")} × an Börse senden</div>${sendenSumme(a.exits)}`,
@@ -341,27 +431,37 @@ function anzeigen() {
   ].filter(Boolean).join("");
   $("#app").innerHTML = `
     <div class="kopf"><div style="display:flex;gap:10px;align-items:center"><img class="logo-klein" src="${LOGO}" alt=""><h1>${a.exits.length} Exit${a.exits.length === 1 ? "" : "s"} in Reichweite</h1></div>
-      <div style="display:flex;gap:6px"><button id="glocke" class="glocke ${BEN.an ? "an" : ""}" aria-label="Benachrichtigungen">🔔 ${BEN.an ? "an" : "aus"}</button>
+      <div style="display:flex;gap:6px"><div class="seg" role="group" aria-label="Währung"><button data-wc="EUR" class="${a0.waehrung_code === "EUR" ? "an" : ""}">€</button><button data-wc="USD" class="${a0.waehrung_code === "USD" ? "an" : ""}">$</button></div>
+      <button id="glocke" class="glocke ${BEN.an ? "an" : ""}" aria-label="Benachrichtigungen ${BEN.an ? "an" : "aus"}" title="Benachrichtigungen ${BEN.an ? "an" : "aus"}">${BEN.an ? "🔔" : "🔕"}</button>
       <button id="neu" aria-label="Aktualisieren" title="Aktualisieren"><span class="${Z.laedt ? "drehen" : ""}">↻</span></button></div></div>
     ${Z.letzteMeldung && Date.now() - Z.letzteMeldung.zeit < 120000 ? `<div class="meldung"><b>${esc(Z.letzteMeldung.titel)}</b><div class="klein leise">${esc(Z.letzteMeldung.text)}</div></div>` : ""}
     ${glockeHtml()}
     ${a0.umfang === "offen" ? `<div class="mini">Berechnet mit ${Z.kursZeit ? "Live-Kursen" : "Kursen vom PC"} aus ${a0.exits.length} offenen Exits · Grenze ${fZ(a0.grenze, 0)} % bis Ziel</div>` : ""}
-    <div class="mini">Auszug vom PC: ${datumZeit(erstellt)}${alt > 2 ? ` <span class="neg">· älter als ${Math.floor(alt)} Std. – PC aus?</span>` : ""}
+    <div class="mini">Plan vom PC: ${datumZeit(erstellt)}${Z.umrechnungFehlt ? ` <span class="neg">· Umrechnung € / $ gerade nicht möglich – Anzeige in ${esc(a0.waehrung)}</span>` : ""}
       · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
+    ${ausgefKarte()}
     ${entryKarte(lage)}
     ${a.exits.length ? `
-    <div class="karte summe"><div class="klein">Wenn alle Exits am Ziel verkauft werden</div>
-      <div class="gross">${fB(sum("netto"))} netto</div>
-      <div class="klein">Wert ${fB(sum("brutto"))} · Steuer ${fB(sum("steuer"))} · Reingewinn ${fB(sum("reingewinn"))}</div></div>
+    ${erreicht.length ? `<div class="karte summe"><div class="klein">Ziel erreicht: ${erreicht.length} Exit${erreicht.length === 1 ? "" : "s"} – jetzt verkaufbar</div>
+      <div class="gross">${fB(erreicht.reduce((s, e) => s + e.r.jetzt.netto, 0))} netto</div>
+      <div class="klein">bei Verkauf jetzt · Steuer ${fB(erreicht.reduce((s, e) => s + e.r.jetzt.steuer, 0))} · am Ziel ${fB(erreicht.reduce((s, e) => s + (e.x.ziel.netto || 0), 0))} netto</div></div>` : ""}
     <div class="karte todo"><div style="font-weight:600;font-size:14px;margin-bottom:4px">Noch zu tun</div>${todo}</div>
     ${liste.map(({ x, r }) => exitKarte(x, r)).join("")}`
     : `<div class="karte leise">Gerade ist kein Exit in Reichweite (Grenze ${fZ(a.grenze, 0)} % bis Ziel).</div>`}
     <div class="kopf mini" style="margin-top:16px"><span>Nur Anzeige, keine Anlageberatung · Steuer ${fZ(a.steuersatz, 1)} %</span>
-      <button id="ab" style="padding:4px 10px;font-size:12px">Abmelden</button></div>`;
-  $("#neu").onclick = () => allesNeu();
+      <span style="display:flex;gap:6px">${localStorage.getItem(WC_KEY) ? `<button id="wieApp" style="padding:4px 10px;font-size:12px">Währung wie in der App (${(Z.roh.waehrung_code || "EUR") === "EUR" ? "€" : "$"})</button>` : ""}
+      <button id="ab" style="padding:4px 10px;font-size:12px">Abmelden</button></span></div>`;
+  $("#neu").onclick = () => { Z.limitZeit = 0; allesNeu(); };
+  document.querySelectorAll("[data-wc]").forEach(b => b.onclick = async () => {
+    if (b.dataset.wc === Z.auszug.waehrung_code) return;
+    localStorage.setItem(WC_KEY, b.dataset.wc);
+    await eurusdHolen(); auszugSetzen(); Z.limitZeit = 0; anzeigen(); kurseHolen();
+  });
+  if ($("#wieApp")) $("#wieApp").onclick = () => { localStorage.removeItem(WC_KEY); auszugSetzen(); Z.limitZeit = 0; anzeigen(); kurseHolen(); };
+  document.querySelectorAll("[data-gesehen]").forEach(b => b.onclick = () => { GESEHEN.add(b.dataset.gesehen); limitSpeichern(); anzeigen(); });
   glockeBinden();
-  $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
+  $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.roh = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
   document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
     const id = b.dataset.jetzt; Z.offen.has(id) ? Z.offen.delete(id) : Z.offen.add(id); anzeigen();
   });
@@ -410,7 +510,9 @@ function exitKarte(x, r) {
 async function kurseHolen() {
   if (!Z.auszug) return;
   Z.laedt = true; anzeigen();
-  const wc = Z.auszug.waehrung_code || "EUR";
+  if ((Z.roh.waehrung_code || "EUR") !== WAHL()) await eurusdHolen();
+  auszugSetzen();
+  const wc = Z.auszug.waehrung_code || "EUR"; Z.kurseWc = wc;
   const tokens = [...new Set([...Z.auszug.exits.map(x => x.token), ...(Z.auszug.entries || []).map(x => x.token)])];
   let alle = {};
   try { alle = await krakenAlle(wc); } catch { /* Kraken nicht erreichbar – einzeln versuchen */ }
@@ -422,14 +524,16 @@ async function kurseHolen() {
     teil.forEach((t, k) => { if (erg[k]) { Z.kurse[t] = erg[k]; neu++; } });
   }
   if (neu) Z.kursZeit = new Date();
+  auszugSetzen();                                                   // EUR/USD-Kurs von Kraken ist jetzt frisch
   Z.laedt = false; anzeigen();
+  limitPruefen();
 }
 async function allesNeu() {
   Z.fehler = "";
   try {
     const d = await auszugHolen();
     if (Z.k && d.salt !== (Z.datei && Z.datei.salt)) { localStorage.removeItem(SPEICHER); Z.datei = d; Z.k = null; return anmeldenZeigen("Das Passwort wurde in der App geändert – bitte neu eingeben."); }
-    Z.datei = d; Z.auszug = await entschluesseln(d, Z.k);
+    Z.datei = d; Z.roh = await entschluesseln(d, Z.k); auszugSetzen();
   } catch (e) { Z.fehler = "Auszug nicht aktualisiert: " + (e.message === "PASSWORT" ? "Passwort passt nicht mehr." : e.message); }
   await kurseHolen();
 }
@@ -438,7 +542,7 @@ async function start() {
   const gemerkt = JSON.parse(localStorage.getItem(SPEICHER) || "null");
   try { Z.datei = await auszugHolen(); } catch (e) { return anmeldenZeigen(e.message); }
   if (gemerkt && gemerkt.salt === Z.datei.salt) {
-    try { Z.k = b64(gemerkt.k); Z.auszug = await entschluesseln(Z.datei, Z.k); anzeigen(); return kurseHolen(); }
+    try { Z.k = b64(gemerkt.k); Z.roh = await entschluesseln(Z.datei, Z.k); auszugSetzen(); anzeigen(); return kurseHolen(); }
     catch { localStorage.removeItem(SPEICHER); }
   }
   anmeldenZeigen(gemerkt ? "Das Passwort wurde in der App geändert – bitte neu eingeben." : "");
