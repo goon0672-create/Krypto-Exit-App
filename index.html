@@ -49,6 +49,11 @@
   .todo div{display:flex;gap:8px;align-items:center;font-size:13.5px;padding:1px 0}
   .logo{width:96px;height:96px;border-radius:22px;display:block;margin:0 auto 14px}
   .logo-klein{width:30px;height:30px;border-radius:8px;flex:none}
+  .entry{background:var(--gelb-bg);color:var(--gelb);border:0}
+  .entry .zeile span:first-child{color:var(--gelb);font-weight:600}
+  .glocke{display:flex;gap:6px;align-items:center;font-size:13px;padding:7px 10px}
+  .glocke.an{background:var(--gruen-bg);color:var(--gruen);border-color:var(--gruen-bg)}
+  .meldung{position:sticky;top:6px;z-index:5;background:var(--karte);border:1px solid var(--linie);border-radius:12px;padding:9px 12px;box-shadow:0 6px 18px rgba(0,0,0,.18);margin-bottom:8px}
   .drehen{display:inline-block;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -228,6 +233,94 @@ function inReichweite(x, r) {
   if (r.kurs > 0) return r.abstand <= Z.auszug.grenze;
   return !!x.reichweite_pc;
 }
+// ---------------------------------------------------------------- Entry-Bereich (ab v1.0.45)
+const NAH_ENTRY = 5;                                                  // „Nah am Entry“: höchstens 5 % darüber
+function entryLage() {
+  return (Z.auszug.entries || []).map(e => {
+    const live = Z.kurse[e.token], kurs = live ? live.kurs : e.kurs_pc;
+    const ueber = kurs > 0 ? (kurs / e.entry - 1) * 100 : null;
+    return { ...e, kurs, live: !!live, unter: kurs > 0 && kurs <= e.entry, nah: ueber !== null && ueber > 0 && ueber <= NAH_ENTRY, ueber };
+  });
+}
+function entryKarte(lage) {
+  const unter = lage.filter(e => e.unter).sort((a, b) => a.token.localeCompare(b.token));
+  const nah = lage.filter(e => e.nah).sort((a, b) => a.ueber - b.ueber);
+  if (!unter.length && !nah.length) return "";
+  return (unter.length ? `<div class="karte entry"><div style="font-weight:600;font-size:14px;margin-bottom:4px">⬇ ${unter.length} Token im Entry-Bereich</div>
+      ${unter.map(e => `<div class="zeile"><span>${esc(e.token)}${!e.unter_entry_pc ? ` <span class="chip" style="background:var(--karte);color:var(--gelb)">neu</span>` : ""}</span>
+        <span class="zahl">${fK(e.kurs)}${e.live ? "" : "*"} ≤ ${fK(e.entry)}${e.zonen ? ` · Zone ${e.zone_nr} von ${e.zonen}` : ""}</span></div>`).join("")}
+      <div class="klein" style="margin-top:4px">Nachkauf prüfen${unter.some(e => e.zonen) ? " – danach in der App „Erledigt – nächste Zone“" : ""}</div></div>` : "")
+    + (nah.length ? `<div class="mini" style="margin:6px 2px 0">Nah am Entry: ${nah.map(e => `${esc(e.token)} ${fK(e.kurs)} (noch ${fP(e.ueber)} bis ${fK(e.entry)})`).join(" · ")}</div>` : "");
+}
+
+// ---------------------------------------------------------------- Benachrichtigungen (nur solange die Seite offen ist)
+const BEN_KEY = "kea_handy_benach_" + REPO, GEM_KEY = "kea_handy_gemeldet_" + REPO;
+const BEN = Object.assign({ an: false, entry: true, exit: true }, JSON.parse(localStorage.getItem(BEN_KEY) || "{}"));
+let GEMELDET = JSON.parse(localStorage.getItem(GEM_KEY) || "null");   // null = erster Durchlauf: nur merken, nicht melden
+const benSpeichern = () => localStorage.setItem(BEN_KEY, JSON.stringify(BEN));
+const benErlaubnis = () => !("Notification" in window) ? "fehlt" : Notification.permission;
+let tonCtx = null;
+function piep() {
+  try {
+    tonCtx = tonCtx || new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.18].forEach((t, i) => {
+      const o = tonCtx.createOscillator(), g = tonCtx.createGain();
+      o.frequency.value = i ? 660 : 880; o.connect(g); g.connect(tonCtx.destination);
+      g.gain.setValueAtTime(0.0001, tonCtx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.3, tonCtx.currentTime + t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, tonCtx.currentTime + t + 0.16);
+      o.start(tonCtx.currentTime + t); o.stop(tonCtx.currentTime + t + 0.17);
+    });
+  } catch { /* ohne Ton */ }
+  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch { /* egal */ }
+}
+async function melden(titel, text, tag) {
+  piep();
+  Z.letzteMeldung = { titel, text, zeit: new Date() };
+  if (benErlaubnis() === "granted") {
+    const opt = { body: text, tag, renotify: true, icon: (typeof LOGO !== "undefined" ? LOGO : undefined) };
+    try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) return reg.showNotification(titel, opt); } catch { /* weiter */ }
+    try { new Notification(titel, opt); } catch { /* Android ohne sw.js: nur Ton, Vibration und Hinweis in der Seite */ }
+  }
+}
+function benPruefen(liste, lage) {
+  const jetzt = new Set();
+  lage.filter(e => e.unter).forEach(e => jetzt.add(`E:${e.token}:${e.entry}`));
+  liste.forEach(({ x }) => jetzt.add(`X:${x.id}`));
+  if (GEMELDET === null) { GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET)); return; }
+  const alt = new Set(GEMELDET), neu = [...jetzt].filter(k => !alt.has(k));
+  GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET));   // was herausfällt, wird später wieder gemeldet
+  if (!BEN.an || !Z.kursZeit) return;
+  const ent = lage.filter(e => e.unter && neu.includes(`E:${e.token}:${e.entry}`));
+  const ex = liste.filter(({ x }) => neu.includes(`X:${x.id}`));
+  if (BEN.entry && ent.length) melden(ent.length === 1 ? `Entry erreicht: ${ent[0].token}` : `Entry erreicht: ${ent.map(e => e.token).join(", ")}`,
+    ent.map(e => `${e.token} ${fK(e.kurs)} ≤ Entry ${fK(e.entry)}${e.zonen ? ` (Zone ${e.zone_nr})` : ""}`).join(" · "), "entry");
+  if (BEN.exit && ex.length) melden(ex.length === 1 ? `Exit in Reichweite: ${ex[0].x.token} EX${ex[0].x.nr}` : `${ex.length} Exits neu in Reichweite`,
+    ex.slice(0, 4).map(({ x, r }) => `${x.token} EX${x.nr} ${r.abstand === 0 ? "Ziel erreicht" : "noch " + fP(r.abstand)}`).join(" · "), "exit");
+}
+function glockeHtml() {
+  const erl = benErlaubnis();
+  const st = erl === "granted" ? "Benachrichtigungen erlaubt" : erl === "denied" ? "Benachrichtigungen im Browser blockiert – nur Ton und Vibration (in den Browser-Einstellungen für diese Seite erlauben)"
+    : erl === "fehlt" ? "Dieser Browser kann keine Benachrichtigungen – nur Ton und Vibration" : "Beim Einschalten fragt das Handy einmal um Erlaubnis";
+  return Z.glockeOffen ? `<div class="karte klein" id="glockeKarte">
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="benAn" ${BEN.an ? "checked" : ""}> <b>Benachrichtigungen an</b></label>
+    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benEntry" ${BEN.entry ? "checked" : ""}> Token fällt in den Entry-Bereich</label>
+    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benExit" ${BEN.exit ? "checked" : ""}> Exit kommt neu in Reichweite</label>
+    <div class="mini" style="margin-top:6px">${st}. Kommt nur, solange diese Seite offen ist (auch im Hintergrund). Schläft das Handy länger, prüft es erst beim Öffnen wieder.</div>
+    <button id="benTest" style="margin-top:8px;padding:6px 12px;font-size:13px">Test-Benachrichtigung</button></div>` : "";
+}
+function glockeBinden() {
+  $("#glocke").onclick = () => { Z.glockeOffen = !Z.glockeOffen; anzeigen(); };
+  if (!$("#glockeKarte")) return;
+  $("#benAn").onchange = async ev => {
+    BEN.an = ev.target.checked; benSpeichern();
+    if (BEN.an && benErlaubnis() === "default") { try { await Notification.requestPermission(); } catch { /* egal */ } }
+    piep(); anzeigen();
+  };
+  $("#benEntry").onchange = ev => { BEN.entry = ev.target.checked; benSpeichern(); };
+  $("#benExit").onchange = ev => { BEN.exit = ev.target.checked; benSpeichern(); };
+  $("#benTest").onclick = () => melden("Test: Exits in Reichweite", "So sieht eine Benachrichtigung aus.", "test");
+}
+
 function anzeigen() {
   const a0 = Z.auszug; W = a0.waehrung || "€";
   const alle = a0.exits.map(x => ({ x, r: rechnen(x) }));
@@ -238,6 +331,8 @@ function anzeigen() {
   const zaehl = s => a.exits.filter(x => x.status === s).length;
   const erstellt = new Date(a0.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
+  const lage = entryLage();
+  if (Z.kursZeit) benPruefen(liste, lage);
   const todo = [
     zaehl("senden") && `<div style="color:var(--rot);font-weight:600">➤ ${zaehl("senden")} × an Börse senden</div>${sendenSumme(a.exits)}`,
     zaehl("boerse") && `<div style="color:var(--gelb)">⚠ ${zaehl("boerse")} × Limit-Order setzen</div>`,
@@ -246,11 +341,15 @@ function anzeigen() {
   ].filter(Boolean).join("");
   $("#app").innerHTML = `
     <div class="kopf"><div style="display:flex;gap:10px;align-items:center"><img class="logo-klein" src="${LOGO}" alt=""><h1>${a.exits.length} Exit${a.exits.length === 1 ? "" : "s"} in Reichweite</h1></div>
-      <button id="neu" aria-label="Aktualisieren" title="Aktualisieren"><span class="${Z.laedt ? "drehen" : ""}">↻</span></button></div>
+      <div style="display:flex;gap:6px"><button id="glocke" class="glocke ${BEN.an ? "an" : ""}" aria-label="Benachrichtigungen">🔔 ${BEN.an ? "an" : "aus"}</button>
+      <button id="neu" aria-label="Aktualisieren" title="Aktualisieren"><span class="${Z.laedt ? "drehen" : ""}">↻</span></button></div></div>
+    ${Z.letzteMeldung && Date.now() - Z.letzteMeldung.zeit < 120000 ? `<div class="meldung"><b>${esc(Z.letzteMeldung.titel)}</b><div class="klein leise">${esc(Z.letzteMeldung.text)}</div></div>` : ""}
+    ${glockeHtml()}
     ${a0.umfang === "offen" ? `<div class="mini">Berechnet mit ${Z.kursZeit ? "Live-Kursen" : "Kursen vom PC"} aus ${a0.exits.length} offenen Exits · Grenze ${fZ(a0.grenze, 0)} % bis Ziel</div>` : ""}
     <div class="mini">Auszug vom PC: ${datumZeit(erstellt)}${alt > 2 ? ` <span class="neg">· älter als ${Math.floor(alt)} Std. – PC aus?</span>` : ""}
       · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
+    ${entryKarte(lage)}
     ${a.exits.length ? `
     <div class="karte summe"><div class="klein">Wenn alle Exits am Ziel verkauft werden</div>
       <div class="gross">${fB(sum("netto"))} netto</div>
@@ -261,6 +360,7 @@ function anzeigen() {
     <div class="kopf mini" style="margin-top:16px"><span>Nur Anzeige, keine Anlageberatung · Steuer ${fZ(a.steuersatz, 1)} %</span>
       <button id="ab" style="padding:4px 10px;font-size:12px">Abmelden</button></div>`;
   $("#neu").onclick = () => allesNeu();
+  glockeBinden();
   $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
   document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
     const id = b.dataset.jetzt; Z.offen.has(id) ? Z.offen.delete(id) : Z.offen.add(id); anzeigen();
@@ -311,7 +411,7 @@ async function kurseHolen() {
   if (!Z.auszug) return;
   Z.laedt = true; anzeigen();
   const wc = Z.auszug.waehrung_code || "EUR";
-  const tokens = [...new Set(Z.auszug.exits.map(x => x.token))];
+  const tokens = [...new Set([...Z.auszug.exits.map(x => x.token), ...(Z.auszug.entries || []).map(x => x.token)])];
   let alle = {};
   try { alle = await krakenAlle(wc); } catch { /* Kraken nicht erreichbar – einzeln versuchen */ }
   let neu = 0;
@@ -343,8 +443,10 @@ async function start() {
   }
   anmeldenZeigen(gemerkt ? "Das Passwort wurde in der App geändert – bitte neu eingeben." : "");
 }
-setInterval(() => { if (Z.auszug && document.visibilityState === "visible") kurseHolen(); }, 60000);          // Kurse jede Minute
-setInterval(() => { if (Z.auszug && document.visibilityState === "visible") allesNeu(); }, 5 * 60000);        // Auszug alle 5 Minuten
+// Kurse jede Minute, Auszug alle 5 Minuten – ab v1.0.45 auch im Hintergrund (für die Benachrichtigungen)
+setInterval(() => { if (Z.auszug && !Z.laedt) kurseHolen(); }, 60000);
+setInterval(() => { if (Z.auszug) allesNeu(); }, 5 * 60000);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { /* ohne sw.js: nur Ton und Vibration */ });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Z.auszug) allesNeu(); });
 start();
 </script>
