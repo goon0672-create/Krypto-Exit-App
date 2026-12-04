@@ -100,13 +100,21 @@ async function entschluesseln(datei, k) {
   nachricht.set(new TextEncoder().encode("kea1")); nachricht.set(salt, 4); nachricht.set(nonce, 4 + salt.length); nachricht.set(ct, 4 + salt.length + nonce.length);
   const mac = new Uint8Array(await crypto.subtle.sign("HMAC", kPruef, nachricht));
   if (mac.length !== pruef.length || mac.some((b, i) => b !== pruef[i])) throw new Error("PASSWORT");
-  const aus = new Uint8Array(ct.length);
-  for (let i = 0, block = 0; i < ct.length; block++) {
+  const aus = new Uint8Array(ct.length), bloecke = Math.ceil(ct.length / 32);
+  const stroeme = await Promise.all(Array.from({ length: bloecke }, (_, block) => {
     const z = new Uint8Array(nonce.length + 4); z.set(nonce); new DataView(z.buffer).setUint32(nonce.length, block);
-    const strom = new Uint8Array(await crypto.subtle.sign("HMAC", kVer, z));
+    return crypto.subtle.sign("HMAC", kVer, z);
+  }));
+  for (let block = 0, i = 0; block < bloecke; block++) {
+    const strom = new Uint8Array(stroeme[block]);
     for (let j = 0; j < 32 && i < ct.length; j++, i++) aus[i] = ct[i] ^ strom[j];
   }
-  return JSON.parse(new TextDecoder().decode(aus));
+  let roh = aus;
+  if (datei.komp === "zlib") {                                       // ab v1.0.44: Auszug ist gepackt
+    if (typeof DecompressionStream === "undefined") throw new Error("Dieser Browser ist zu alt – bitte aktualisieren (Chrome oder Safari ab 2023).");
+    roh = new Uint8Array(await new Response(new Blob([aus]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+  }
+  return JSON.parse(new TextDecoder().decode(roh));
 }
 
 // ---------------------------------------------------------------- Auszug von GitHub holen
@@ -143,6 +151,18 @@ async function kursBitvavo(sym, wc) {
 async function kursOkx(sym, wc) {
   const j = await (await mitZeit(`https://www.okx.com/api/v5/market/ticker?instId=${sym}-${wc === "EUR" ? "EUR" : "USDT"}`, 8000)).json();
   const p = +(j.data && j.data[0] && j.data[0].last); if (!(p > 0)) throw new Error("kein Kurs"); return p;
+}
+// Kraken: alle Kurse mit einer Anfrage (für viele Token schonender als einzeln)
+async function krakenAlle(wc) {
+  const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker", 12000)).json();
+  if (j.error && j.error.length) throw new Error(j.error[0]);
+  const aus = {}, name = b => ({ XBT: "BTC", XDG: "DOGE" }[b] || b);
+  for (const [k, v] of Object.entries(j.result || {})) {
+    let m = k.match(new RegExp("^X([A-Z0-9]{3})Z" + wc + "$")), basis = m ? m[1] : k.endsWith(wc) ? k.slice(0, -wc.length) : null;
+    const p = v && v.c && +v.c[0];
+    if (basis && p > 0 && !aus[name(basis)]) aus[name(basis)] = p;
+  }
+  return aus;
 }
 async function liveKurs(sym, wc) {
   for (const [name, f] of [["Kraken", kursKraken], ["Bitvavo", kursBitvavo], ["OKX", kursOkx]]) {
@@ -201,13 +221,22 @@ function anmeldenZeigen(meldung = "") {
   setTimeout(() => $("#pw") && $("#pw").focus(), 50);
 }
 
+// Ab v1.0.44 kommen alle offenen Exits; in Reichweite ist, was mit dem aktuellen Kurs höchstens „Grenze“ % vom Ziel weg ist.
+// Ältere Auszüge (nur Exits in Reichweite) werden wie bisher ganz angezeigt.
+function inReichweite(x, r) {
+  if (Z.auszug.umfang !== "offen") return true;
+  if (r.kurs > 0) return r.abstand <= Z.auszug.grenze;
+  return !!x.reichweite_pc;
+}
 function anzeigen() {
-  const a = Z.auszug; W = a.waehrung || "€";
-  const liste = a.exits.map(x => ({ x, r: rechnen(x) }))
+  const a0 = Z.auszug; W = a0.waehrung || "€";
+  const alle = a0.exits.map(x => ({ x, r: rechnen(x) }));
+  const liste = alle.filter(({ x, r }) => inReichweite(x, r))
     .sort((p, q) => (STATUS[p.x.status] || STATUS.senden).r - (STATUS[q.x.status] || STATUS.senden).r || p.r.abstand - q.r.abstand);
+  const a = { ...a0, exits: liste.map(e => e.x) };
   const sum = k => a.exits.reduce((s, x) => s + (x.ziel[k] || 0), 0);
   const zaehl = s => a.exits.filter(x => x.status === s).length;
-  const erstellt = new Date(a.erstellt), alt = (Date.now() - erstellt) / 3600e3;
+  const erstellt = new Date(a0.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
   const todo = [
     zaehl("senden") && `<div style="color:var(--rot);font-weight:600">➤ ${zaehl("senden")} × an Börse senden</div>${sendenSumme(a.exits)}`,
@@ -218,6 +247,7 @@ function anzeigen() {
   $("#app").innerHTML = `
     <div class="kopf"><div style="display:flex;gap:10px;align-items:center"><img class="logo-klein" src="${LOGO}" alt=""><h1>${a.exits.length} Exit${a.exits.length === 1 ? "" : "s"} in Reichweite</h1></div>
       <button id="neu" aria-label="Aktualisieren" title="Aktualisieren"><span class="${Z.laedt ? "drehen" : ""}">↻</span></button></div>
+    ${a0.umfang === "offen" ? `<div class="mini">Berechnet mit ${Z.kursZeit ? "Live-Kursen" : "Kursen vom PC"} aus ${a0.exits.length} offenen Exits · Grenze ${fZ(a0.grenze, 0)} % bis Ziel</div>` : ""}
     <div class="mini">Auszug vom PC: ${datumZeit(erstellt)}${alt > 2 ? ` <span class="neg">· älter als ${Math.floor(alt)} Std. – PC aus?</span>` : ""}
       · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
@@ -255,8 +285,10 @@ function exitKarte(x, r) {
   const chip = r.abstand === 0 ? `<span class="chip c-gruen">Ziel erreicht${r.ueber > 0.05 ? " +" + fP(r.ueber) : ""}</span>`
     : `<span class="chip c-gelb">noch ${fP(r.abstand)}</span>`;
   const offen = Z.offen.has(x.id), j = r.jetzt;
+  const neuSeit = Z.auszug.umfang === "offen" && !x.reichweite_pc
+    ? ` <span class="chip c-blau" title="Seit dem letzten Auszug vom PC in Reichweite gekommen">neu</span>` : "";
   return `<div class="karte">
-    <div class="kopf"><b>${esc(x.token)} · EX${x.nr}</b>${chip}</div>
+    <div class="kopf"><b>${esc(x.token)} · EX${x.nr}${neuSeit}</b>${chip}</div>
     <div class="status ${st.cls}"><span>${st.icon}</span><span>${st.text(x)}</span></div>
     <div class="zeile"><span>Kurs jetzt / Ziel</span><span class="zahl">${fK(r.kurs)}${r.live ? "" : "*"} / ${fK(x.ziel_kurs)}</span></div>
     <div class="ziel"><span class="leise klein">Netto am Ziel</span><b class="zahl">${fB(x.ziel.netto)}</b></div>
@@ -280,9 +312,16 @@ async function kurseHolen() {
   Z.laedt = true; anzeigen();
   const wc = Z.auszug.waehrung_code || "EUR";
   const tokens = [...new Set(Z.auszug.exits.map(x => x.token))];
-  const erg = await Promise.all(tokens.map(t => liveKurs(t, wc)));
-  tokens.forEach((t, i) => { if (erg[i]) Z.kurse[t] = erg[i]; });
-  if (erg.some(Boolean)) Z.kursZeit = new Date();
+  let alle = {};
+  try { alle = await krakenAlle(wc); } catch { /* Kraken nicht erreichbar – einzeln versuchen */ }
+  let neu = 0;
+  tokens.forEach(t => { if (alle[t]) { Z.kurse[t] = { kurs: alle[t], quelle: "Kraken" }; neu++; } });
+  const fehlen = tokens.filter(t => !alle[t]);
+  for (let i = 0; i < fehlen.length; i += 6) {                       // je 6 gleichzeitig, damit keine Börse bremst
+    const teil = fehlen.slice(i, i + 6), erg = await Promise.all(teil.map(t => liveKurs(t, wc)));
+    teil.forEach((t, k) => { if (erg[k]) { Z.kurse[t] = erg[k]; neu++; } });
+  }
+  if (neu) Z.kursZeit = new Date();
   Z.laedt = false; anzeigen();
 }
 async function allesNeu() {
