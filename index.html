@@ -67,6 +67,7 @@
   .kauf .ko:first-of-type{border-top:0}
   .kauf .t{font-weight:600} .kauf .s{font-size:12px;opacity:.85}
   .kauf .ko>div:first-child{flex:1;min-width:0} .kauf .ko .zahl{white-space:nowrap}
+  .takt{display:flex;align-items:center;gap:8px;margin-top:6px} .takt .seg button{width:auto;padding:5px 8px;font-size:12.5px}
   .drehen{display:inline-block;animation:d 1s linear infinite}@keyframes d{to{transform:rotate(360deg)}}
 </style>
 </head>
@@ -153,45 +154,124 @@ async function auszugHolen() {
   return r.json();
 }
 
-// ---------------------------------------------------------------- Live-Kurse (Kraken, sonst Bitvavo, sonst OKX)
+// ---------------------------------------------------------------- Live-Kurse (ab 05.12.2026: 4 Börsen, wählbarer Takt)
+// Reihenfolge: € Kraken → Bitvavo → Binance → OKX · $ Kraken → Binance → OKX → Bitvavo.
+// Jede Börse wird nur gefragt, wenn ihr noch Token fehlen – oder wenn dort eine deiner Kauf-Orders liegt
+// (für Kauf-Orders zählt der Briefkurs „Ask“ der eigenen Börse). Nur öffentliche Kursdaten, ohne Konto.
 const KRAKEN_NAME = { BTC: "XBT", DOGE: "XDG" };
-async function kursKraken(sym, wc) {
-  const paar = (KRAKEN_NAME[sym] || sym) + wc;
-  const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker?pair=" + paar, 8000)).json();
-  if (j.error && j.error.length) throw new Error(j.error[0]);
-  const v = Object.values(j.result || {})[0]; const p = v && +v.c[0]; if (!(p > 0)) throw new Error("kein Kurs"); return p;
+const REIHE_WC = { EUR: ["kraken", "bitvavo", "binance", "okx"], USD: ["kraken", "binance", "okx", "bitvavo"] };
+const BNAME = { kraken: "Kraken", bitvavo: "Bitvavo", binance: "Binance", okx: "OKX" };
+const KR_PAAR = {}, BN_SYM = {}, NICHT_DA = {};
+const nichtDa = (b, wc, t) => (NICHT_DA[b + wc + t] || 0) > Date.now();
+const merkeNichtDa = (b, wc, t) => { NICHT_DA[b + wc + t] = Date.now() + 10 * 60000; };   // 10 Min. nicht nochmal fragen
+const zahlOk = v => (v = +v) > 0 ? v : null;
+const krName = b => ({ XBT: "BTC", XDG: "DOGE" }[b] || b);
+function krakenBremse(j) {
+  const f = (j.error || []).join(" ");
+  if (/rate limit|too many/i.test(f)) Z.bremseBis = Date.now() + 60000;   // Kraken bremst: 1 Minute höchstens alle 5 s
+  if (f) throw new Error(f);
 }
-async function kursBitvavo(sym, wc) {
-  if (wc !== "EUR") throw new Error("nur EUR");
-  const j = await (await mitZeit(`https://api.bitvavo.com/v2/ticker/price?market=${sym}-EUR`, 8000)).json();
-  const p = +j.price; if (!(p > 0)) throw new Error("kein Kurs"); return p;
-}
-async function kursOkx(sym, wc) {
-  const j = await (await mitZeit(`https://www.okx.com/api/v5/market/ticker?instId=${sym}-${wc === "EUR" ? "EUR" : "USDT"}`, 8000)).json();
-  const p = +(j.data && j.data[0] && j.data[0].last); if (!(p > 0)) throw new Error("kein Kurs"); return p;
-}
-// Kraken: alle Kurse mit einer Anfrage (für viele Token schonender als einzeln)
-async function krakenAlle(wc) {
-  const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker", 12000)).json();
-  if (j.error && j.error.length) throw new Error(j.error[0]);
-  const aus = {}, name = b => ({ XBT: "BTC", XDG: "DOGE" }[b] || b);
+async function holKraken(tokens, wc) {
+  const aus = {};
+  if (!KR_PAAR[wc]) {                                              // einmal alle Paare holen und merken
+    const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker", 12000)).json(); krakenBremse(j);
+    KR_PAAR[wc] = {};
+    for (const [k, v] of Object.entries(j.result || {})) {
+      const m = k.match(new RegExp("^X([A-Z0-9]{3})Z" + wc + "$")), basis = m ? m[1] : k.endsWith(wc) ? k.slice(0, -wc.length) : null;
+      if ((k === "ZEURZUSD" || k === "EURUSD") && zahlOk(v.c[0])) { Z.eurusd = +v.c[0]; KR_PAAR.fx = k; }
+      if (basis && zahlOk(v.c[0]) && !KR_PAAR[wc][krName(basis)]) KR_PAAR[wc][krName(basis)] = k;
+    }
+    for (const t of tokens) { const k = KR_PAAR[wc][t], v = k && j.result[k]; if (v) aus[t] = { kurs: +v.c[0], ask: zahlOk(v.a[0]) }; }
+    return aus;
+  }
+  const paare = tokens.map(t => KR_PAAR[wc][t]).filter(Boolean);
+  if (KR_PAAR.fx) paare.push(KR_PAAR.fx);
+  if (!paare.length) return aus;
+  const j = await (await mitZeit("https://api.kraken.com/0/public/Ticker?pair=" + paare.join(","), 8000)).json(); krakenBremse(j);
+  const rueck = {}; for (const t of tokens) if (KR_PAAR[wc][t]) rueck[KR_PAAR[wc][t]] = t;
   for (const [k, v] of Object.entries(j.result || {})) {
-    let m = k.match(new RegExp("^X([A-Z0-9]{3})Z" + wc + "$")), basis = m ? m[1] : k.endsWith(wc) ? k.slice(0, -wc.length) : null;
-    const p = v && v.c && +v.c[0];
-    if ((k === "ZEURZUSD" || k === "EURUSD") && p > 0) Z.eurusd = p;          // für den €/$-Umschalter
-    if (basis && p > 0 && !aus[name(basis)]) aus[name(basis)] = p;
+    if (k === KR_PAAR.fx && zahlOk(v.c[0])) Z.eurusd = +v.c[0];
+    const t = rueck[k]; if (t && zahlOk(v.c[0])) aus[t] = { kurs: +v.c[0], ask: zahlOk(v.a[0]) };
   }
   return aus;
 }
-async function liveKurs(sym, wc) {
-  for (const [name, f] of [["Kraken", kursKraken], ["Bitvavo", kursBitvavo], ["OKX", kursOkx]]) {
-    try { return { kurs: await f(sym, wc), quelle: name }; } catch { /* nächste Börse */ }
+async function holBitvavo(tokens, wc) {                            // nur €-Märkte; im $-Modus mit EUR/USD umgerechnet
+  const f = wc === "EUR" ? 1 : Z.eurusd > 0 ? Z.eurusd : null, aus = {};
+  if (!f) return aus;
+  await Promise.all(tokens.map(async t => {
+    try {
+      const j = await (await mitZeit(`https://api.bitvavo.com/v2/ticker/24h?market=${t}-EUR`, 8000)).json();
+      if (zahlOk(j.last)) aus[t] = { kurs: j.last * f, ask: zahlOk(j.ask) ? j.ask * f : null };
+    } catch { /* Markt gibt es nicht */ }
+  }));
+  return aus;
+}
+async function binanceJson(pfad) {
+  for (const host of ["https://data-api.binance.vision", "https://api.binance.com"]) {
+    try { const r = await mitZeit(host + pfad, 8000); if (r.ok) return r.json(); } catch { /* nächster Weg */ }
   }
-  return null;
+  throw new Error("Binance nicht erreichbar");
+}
+async function holBinance(tokens, wc) {                           // € = echte EUR-Paare, $ = USDT, sonst USDC
+  if (!BN_SYM.alle) BN_SYM.alle = new Set((await binanceJson("/api/v3/ticker/price")).map(x => x.symbol));
+  const quotes = wc === "EUR" ? ["EUR"] : ["USDT", "USDC"], sym = {};
+  for (const t of tokens) { const q = quotes.find(q => BN_SYM.alle.has(t + q)); if (q) sym[t + q] = t; }
+  const liste = Object.keys(sym), aus = {};
+  if (!liste.length) return aus;
+  const p = encodeURIComponent(JSON.stringify(liste));
+  const [preise, buch] = await Promise.all([binanceJson("/api/v3/ticker/price?symbols=" + p), binanceJson("/api/v3/ticker/bookTicker?symbols=" + p)]);
+  const ask = {}; for (const b of buch) ask[b.symbol] = zahlOk(b.askPrice);
+  for (const x of preise) if (zahlOk(x.price)) aus[sym[x.symbol]] = { kurs: +x.price, ask: ask[x.symbol] || null };
+  return aus;
+}
+async function holOkx(tokens, wc) {
+  const quotes = wc === "EUR" ? ["EUR"] : ["USDT", "USDC"], aus = {};
+  await Promise.all(tokens.map(async t => {
+    for (const q of quotes) {
+      try {
+        const j = await (await mitZeit(`https://www.okx.com/api/v5/market/ticker?instId=${t}-${q}`, 8000)).json();
+        const d = j.data && j.data[0];
+        if (d && zahlOk(d.last)) { aus[t] = { kurs: +d.last, ask: zahlOk(d.askPx) }; return; }
+      } catch { /* nächstes Paar */ }
+    }
+  }));
+  return aus;
+}
+const HOLER = { kraken: holKraken, bitvavo: holBitvavo, binance: holBinance, okx: holOkx };
+// Eine Runde: alle Token in der Reihenfolge; „pflicht“ = Token, die eine bestimmte Börse liefern soll (Kauf-Orders)
+async function kurseRunde(tokens, wc, pflicht) {
+  const erg = {}, bk = {};
+  for (const b of REIHE_WC[wc] || REIHE_WC.EUR) {
+    const frag = [...new Set([...tokens.filter(t => !erg[t]), ...(pflicht[b] || [])])].filter(t => !nichtDa(b, wc, t));
+    if (!frag.length) continue;
+    let r = {};
+    try { r = await HOLER[b](frag, wc); } catch { continue; }      // Börse gerade nicht erreichbar – nächste
+    for (const t of frag) {
+      if (!r[t]) { merkeNichtDa(b, wc, t); continue; }
+      (bk[b] = bk[b] || {})[t] = r[t];
+      if (!erg[t]) erg[t] = { kurs: r[t].kurs, ask: r[t].ask, quelle: BNAME[b] };
+    }
+  }
+  return { erg, bk };
+}
+// Takt: wie oft die Kurse geholt werden (nur solange die Seite vorne ist – im Hintergrund höchstens jede Minute)
+const TAKT_KEY = "kea_handy_takt_" + REPO;
+const TAKTE = [["auto", "Auto"], ["5", "5 s"], ["10", "10 s"], ["30", "30 s"], ["60", "1 min"], ["300", "5 min"]];
+const taktWahl = () => localStorage.getItem(TAKT_KEY) || "60";
+function taktSek() {
+  let w = taktWahl() === "auto" ? (Z.koNah ? 1 : 60) : +taktWahl() || 60;
+  if (Date.now() < (Z.bremseBis || 0)) w = Math.max(w, 5);
+  if (document.visibilityState !== "visible") w = Math.max(w, 60);
+  return w;
+}
+const taktText = () => { const w = taktSek(); return w < 60 ? w + " s" : w === 60 ? "1 min" : "5 min"; };
+let taktTimer = null;
+function taktPlanen() {
+  clearTimeout(taktTimer);
+  taktTimer = setTimeout(async () => { try { if (Z.auszug && !Z.laedt) await kurseHolen(true); } finally { taktPlanen(); } }, taktSek() * 1000);
 }
 
-// ---------------------------------------------------------------- Zustand und Rechnen
-const Z = { datei: null, auszug: null, kurse: {}, kursZeit: null, offen: new Set(), laedt: false, fehler: "" };
+const Z = { datei: null, auszug: null, kurse: {}, bk: {}, kursZeit: null, offen: new Set(), laedt: false, fehler: "", koNah: false, bremseBis: 0 };
 // „Limit Kraken“, „auf Börse Kraken“, „x“ -> nur der Börsenname
 const boerseName = t => String(t || "").replace(/\b(limit-?order|limit|order|auf|der|börse|boerse|gesetzt|x)\b/gi, " ").replace(/\s+/g, " ").trim();
 const STATUS = {
@@ -226,7 +306,7 @@ function auszugSetzen() {
       const gleich = (nach === "EUR" && /^EUR/.test(o.quote || "")) || (nach === "USD" && /^USD/.test(o.quote || ""));
       return { ...o, limit: gleich ? o.limit_boerse : m(o.limit), betrag: gleich ? o.limit_boerse * o.menge : m(o.betrag), kurs_pc: m(o.kurs) };
     }) };
-  if (Z.kurseWc && Z.kurseWc !== nach) { Z.kurse = {}; Z.kursZeit = null; }
+  if (Z.kurseWc && Z.kurseWc !== nach) { Z.kurse = {}; Z.bk = {}; Z.kursZeit = null; }
 }
 async function eurusdHolen() {
   if (Z.eurusd > 0) return;
@@ -292,9 +372,12 @@ const KO_NAH = 3, KO_GES_KEY = "kea_handy_ko_gesehen_" + REPO;
 const KO_GESEHEN = new Set(ladeJ(KO_GES_KEY, []));
 function koLage() {
   return (Z.auszug.kauforders || []).map(o => {
-    const live = Z.kurse[o.token], kurs = live ? live.kurs : o.kurs_pc;
+    // zuerst der Briefkurs (Ask) der Börse, auf der die Order liegt – dort muss jemand zu deinem Limit verkaufen
+    const b = String(o.boerse || "").toLowerCase(), eigen = Z.bk[b] && Z.bk[b][o.token], live = Z.kurse[o.token];
+    const kurs = eigen ? (eigen.ask || eigen.kurs) : live ? (live.ask || live.kurs) : o.kurs_pc;
+    const quelle = eigen ? `${BNAME[b]}${eigen.ask ? " Ask" : ""}` : live ? `${live.quelle}${live.ask ? " Ask" : ""}` : "PC";
     const abstand = o.limit > 0 && kurs > 0 ? (o.limit / kurs - 1) * 100 : null;
-    return { ...o, kurs, live: !!live, abstand, erreicht: abstand !== null && abstand >= 0, nah: abstand !== null && abstand < 0 && abstand > -KO_NAH };
+    return { ...o, kurs, quelle, live: !!(eigen || live), abstand, erreicht: abstand !== null && abstand >= 0, nah: abstand !== null && abstand < 0 && abstand > -KO_NAH };
   });
 }
 function koKarten(ko) {
@@ -306,10 +389,10 @@ function koKarten(ko) {
   const zone = o => !o.zone ? "" : o.zone_ok ? ` · ✔ ${esc(o.zone)}` : ` · <span style="color:var(--rot)">⚠ ${esc(o.zone)}${o.zone === "außerhalb" ? " der Zonen" : ""}</span>`;
   const gebunden = offen.reduce((s, o) => s + (o.betrag || 0) * (1 - (o.gefuellt_pct || 0) / 100), 0);
   return (offen.length ? `<div class="karte kauf">
-      <div class="kopf"><div style="font-weight:600;font-size:14px">🛒 ${offen.length} offene Kauf-Order${offen.length === 1 ? "" : "s"}</div><div class="mini" style="color:inherit;opacity:.8">${Z.kursZeit ? "Live" : "Kurse vom PC"}</div></div>
+      <div class="kopf"><div style="font-weight:600;font-size:14px">🛒 ${offen.length} offene Kauf-Order${offen.length === 1 ? "" : "s"}</div><div class="mini" style="color:inherit;opacity:.8">${Z.kursZeit ? `↻ ${taktText()}${Date.now() < Z.bremseBis && taktSek() === 5 ? " (Kraken bremst)" : ""}` : "Kurse vom PC"}</div></div>
       ${offen.map(o => `<div class="ko"><div><div class="t">${esc(o.token)} · ${esc(o.boerse)}</div>
           <div class="s">${fS(o.menge)} ${esc(o.token)} · ${fB(o.betrag)}${zone(o)}${o.gefuellt_pct > 0 ? ` · ${fZ(o.gefuellt_pct, 0)} % gefüllt` : ""}</div></div>
-        <div class="zahl"><div class="t">${o.limit ? fK(o.limit) : fZ(o.limit_boerse) + " " + esc(o.quote)}</div>${chip(o)}</div></div>`).join("")}
+        <div class="zahl"><div class="t">${o.limit ? fK(o.limit) : fZ(o.limit_boerse) + " " + esc(o.quote)}</div>${chip(o)}<div class="s">${fK(o.kurs)} · ${esc(o.quelle)}</div></div></div>`).join("")}
       <div class="klein" style="margin-top:6px;opacity:.9">Gebunden: <b>${fB(gebunden)}</b> · Stand vom PC ${esc(a.kauforders_stand || "–")}${(a.kauforders_fehler || []).length ? ` · <span style="color:var(--rot)">${esc(a.kauforders_fehler.join(", "))} nicht lesbar</span>` : ""}</div>
     </div>` : "")
     + (ausg.length ? `<div class="karte ausgef"><div style="font-weight:600;font-size:14px;margin-bottom:4px">✔ Kauf-Limit ausgeführt</div>
@@ -474,6 +557,7 @@ function anzeigen() {
   const erstellt = new Date(a0.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
   const lage = entryLage(), ko = koLage();
+  Z.koNah = ko.some(o => o.status === "offen" && (o.nah || o.erreicht));
   const erreicht = liste.filter(e => e.r.abstand === 0);
   if (Z.kursZeit) benPruefen(liste, lage, ko);
   const todo = [
@@ -491,7 +575,9 @@ function anzeigen() {
     ${glockeHtml()}
     ${a0.umfang === "offen" ? `<div class="mini">Berechnet mit ${Z.kursZeit ? "Live-Kursen" : "Kursen vom PC"} aus ${a0.exits.length} offenen Exits · Grenze ${fZ(a0.grenze, 0)} % bis Ziel</div>` : ""}
     <div class="mini">Plan vom PC: ${datumZeit(erstellt)}${Z.umrechnungFehlt ? ` <span class="neg">· Umrechnung € / $ gerade nicht möglich – Anzeige in ${esc(a0.waehrung)}</span>` : ""}
-      · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
+      · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${taktSek() < 60 ? Z.kursZeit.toLocaleTimeString("de-AT") : uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
+    <div class="takt"><span class="mini">Kurse alle</span><div class="seg" role="group" aria-label="Aktualisieren">${TAKTE.map(([k, l]) => `<button data-takt="${k}" class="${taktWahl() === k ? "an" : ""}">${l}</button>`).join("")}</div></div>
+    ${taktWahl() === "auto" ? `<div class="mini">Auto: jede Sekunde, solange eine Kauf-Order „nah dran“ ist – sonst jede Minute.</div>` : ""}
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
     ${ausgefKarte()}
     ${entryKarte(lage)}
@@ -515,6 +601,9 @@ function anzeigen() {
   if ($("#wieApp")) $("#wieApp").onclick = () => { localStorage.removeItem(WC_KEY); auszugSetzen(); Z.limitZeit = 0; anzeigen(); kurseHolen(); };
   document.querySelectorAll("[data-gesehen]").forEach(b => b.onclick = () => { GESEHEN.add(b.dataset.gesehen); limitSpeichern(); anzeigen(); });
   document.querySelectorAll("[data-ko-gesehen]").forEach(b => b.onclick = () => { KO_GESEHEN.add(b.dataset.koGesehen); localStorage.setItem(KO_GES_KEY, JSON.stringify([...KO_GESEHEN])); anzeigen(); });
+  document.querySelectorAll("[data-takt]").forEach(b => b.onclick = () => {
+    localStorage.setItem(TAKT_KEY, b.dataset.takt); anzeigen(); kurseHolen(true).finally(taktPlanen);
+  });
   glockeBinden();
   $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.roh = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
   document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
@@ -562,27 +651,29 @@ function exitKarte(x, r) {
 }
 
 // ---------------------------------------------------------------- Laden
-async function kurseHolen() {
-  if (!Z.auszug) return;
-  Z.laedt = true; anzeigen();
-  if ((Z.roh.waehrung_code || "EUR") !== WAHL()) await eurusdHolen();
-  auszugSetzen();
-  const wc = Z.auszug.waehrung_code || "EUR"; Z.kurseWc = wc;
-  const tokens = [...new Set([...Z.auszug.exits.map(x => x.token), ...(Z.auszug.entries || []).map(x => x.token), ...(Z.auszug.kauforders || []).map(x => x.token)])];
-  let alle = {};
-  try { alle = await krakenAlle(wc); } catch { /* Kraken nicht erreichbar – einzeln versuchen */ }
-  let neu = 0;
-  tokens.forEach(t => { if (alle[t]) { Z.kurse[t] = { kurs: alle[t], quelle: "Kraken" }; neu++; } });
-  const fehlen = tokens.filter(t => !alle[t]);
-  for (let i = 0; i < fehlen.length; i += 6) {                       // je 6 gleichzeitig, damit keine Börse bremst
-    const teil = fehlen.slice(i, i + 6), erg = await Promise.all(teil.map(t => liveKurs(t, wc)));
-    teil.forEach((t, k) => { if (erg[k]) { Z.kurse[t] = erg[k]; neu++; } });
-  }
-  if (neu) Z.kursZeit = new Date();
-  auszugSetzen();                                                   // EUR/USD-Kurs von Kraken ist jetzt frisch
-  Z.laedt = false; anzeigen();
+async function kurseHolen(still = false) {
+  if (!Z.auszug || Z.laedt) return;
+  Z.laedt = true; if (!still) anzeigen();
+  try {
+    if ((Z.roh.waehrung_code || "EUR") !== WAHL()) await eurusdHolen();
+    auszugSetzen();
+    const wc = Z.auszug.waehrung_code || "EUR"; Z.kurseWc = wc;
+    const tokens = [...new Set([...Z.auszug.exits.map(x => x.token), ...(Z.auszug.entries || []).map(x => x.token), ...(Z.auszug.kauforders || []).map(x => x.token)])];
+    const pflicht = {};                                              // Kauf-Orders: Kurs der eigenen Börse
+    (Z.auszug.kauforders || []).filter(o => o.status === "offen").forEach(o => {
+      const b = String(o.boerse || "").toLowerCase(); if (HOLER[b]) (pflicht[b] = pflicht[b] || []).push(o.token);
+    });
+    const { erg, bk } = await kurseRunde(tokens, wc, pflicht);
+    let neu = 0;
+    for (const [t, v] of Object.entries(erg)) { Z.kurse[t] = v; neu++; }
+    Z.bk = bk;
+    if (neu) Z.kursZeit = new Date();
+    auszugSetzen();                                                 // EUR/USD-Kurs von Kraken ist jetzt frisch
+  } finally { Z.laedt = false; }
+  anzeigen();
   limitPruefen();
 }
+
 async function allesNeu() {
   Z.fehler = "";
   try {
@@ -603,10 +694,10 @@ async function start() {
   anmeldenZeigen(gemerkt ? "Das Passwort wurde in der App geändert – bitte neu eingeben." : "");
 }
 // Kurse jede Minute, Auszug alle 5 Minuten – ab v1.0.45 auch im Hintergrund (für die Benachrichtigungen)
-setInterval(() => { if (Z.auszug && !Z.laedt) kurseHolen(); }, 60000);
+taktPlanen();                                                       // Kurse im gewählten Takt (Standard 1 Minute)
 setInterval(() => { if (Z.auszug) allesNeu(); }, 5 * 60000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { /* ohne sw.js: nur Ton und Vibration */ });
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Z.auszug) allesNeu(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Z.auszug) allesNeu(); taktPlanen(); });
 start();
 </script>
 </body>
