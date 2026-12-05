@@ -259,7 +259,7 @@ const TAKT_KEY = "kea_handy_takt_" + REPO;
 const TAKTE = [["auto", "Auto"], ["5", "5 s"], ["10", "10 s"], ["30", "30 s"], ["60", "1 min"], ["300", "5 min"]];
 const taktWahl = () => localStorage.getItem(TAKT_KEY) || "60";
 function taktSek() {
-  let w = taktWahl() === "auto" ? (Z.koNah ? 1 : 60) : +taktWahl() || 60;
+  let w = taktWahl() === "auto" ? (Z.koOffen ? 1 : 60) : +taktWahl() || 60;
   if (Date.now() < (Z.bremseBis || 0)) w = Math.max(w, 5);
   if (document.visibilityState !== "visible") w = Math.max(w, 60);
   return w;
@@ -271,7 +271,7 @@ function taktPlanen() {
   taktTimer = setTimeout(async () => { try { if (Z.auszug && !Z.laedt) await kurseHolen(true); } finally { taktPlanen(); } }, taktSek() * 1000);
 }
 
-const Z = { datei: null, auszug: null, kurse: {}, bk: {}, kursZeit: null, offen: new Set(), laedt: false, fehler: "", koNah: false, bremseBis: 0 };
+const Z = { datei: null, auszug: null, kurse: {}, bk: {}, kursZeit: null, offen: new Set(), laedt: false, fehler: "", koOffen: false, bremseBis: 0 };
 // „Limit Kraken“, „auf Börse Kraken“, „x“ -> nur der Börsenname
 const boerseName = t => String(t || "").replace(/\b(limit-?order|limit|order|auf|der|börse|boerse|gesetzt|x)\b/gi, " ").replace(/\s+/g, " ").trim();
 const STATUS = {
@@ -557,7 +557,7 @@ function anzeigen() {
   const erstellt = new Date(a0.erstellt), alt = (Date.now() - erstellt) / 3600e3;
   const quellen = [...new Set(Object.values(Z.kurse).map(k => k.quelle))].join(", ");
   const lage = entryLage(), ko = koLage();
-  Z.koNah = ko.some(o => o.status === "offen" && (o.nah || o.erreicht));
+  Z.koOffen = ko.some(o => o.status === "offen");                // Auto: 1 s, sobald offene Kauf-Orders angezeigt werden
   const erreicht = liste.filter(e => e.r.abstand === 0);
   if (Z.kursZeit) benPruefen(liste, lage, ko);
   const todo = [
@@ -577,7 +577,7 @@ function anzeigen() {
     <div class="mini">Plan vom PC: ${datumZeit(erstellt)}${Z.umrechnungFehlt ? ` <span class="neg">· Umrechnung € / $ gerade nicht möglich – Anzeige in ${esc(a0.waehrung)}</span>` : ""}
       · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${taktSek() < 60 ? Z.kursZeit.toLocaleTimeString("de-AT") : uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
     <div class="takt"><span class="mini">Kurse alle</span><div class="seg" role="group" aria-label="Aktualisieren">${TAKTE.map(([k, l]) => `<button data-takt="${k}" class="${taktWahl() === k ? "an" : ""}">${l}</button>`).join("")}</div></div>
-    ${taktWahl() === "auto" ? `<div class="mini">Auto: jede Sekunde, solange eine Kauf-Order „nah dran“ ist – sonst jede Minute.</div>` : ""}
+    ${taktWahl() === "auto" ? `<div class="mini">Auto: jede Sekunde, solange offene Kauf-Orders angezeigt werden – sonst jede Minute.</div>` : ""}
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
     ${ausgefKarte()}
     ${entryKarte(lage)}
