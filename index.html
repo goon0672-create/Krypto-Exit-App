@@ -256,15 +256,15 @@ async function kurseRunde(tokens, wc, pflicht) {
 }
 // Takt: wie oft die Kurse geholt werden (nur solange die Seite vorne ist – im Hintergrund höchstens jede Minute)
 const TAKT_KEY = "kea_handy_takt_" + REPO;
-const TAKTE = [["auto", "Auto"], ["5", "5 s"], ["10", "10 s"], ["30", "30 s"], ["60", "1 min"], ["300", "5 min"]];
-const taktWahl = () => localStorage.getItem(TAKT_KEY) || "60";
+const TAKTE = [["1", "1 s"], ["5", "5 s"], ["10", "10 s"], ["30", "30 s"], ["60", "Auto"], ["300", "5 min"]];   // Auto = dauernd jede Minute (Standard)
+const taktWahl = () => { const w = localStorage.getItem(TAKT_KEY); return w && w !== "auto" ? w : "60"; };   // altes „Auto“ -> Auto (1 min)
 function taktSek() {
-  let w = taktWahl() === "auto" ? (Z.koOffen ? 1 : 60) : +taktWahl() || 60;
+  let w = +taktWahl() || 60;
   if (Date.now() < (Z.bremseBis || 0)) w = Math.max(w, 5);
   if (document.visibilityState !== "visible") w = Math.max(w, 60);
   return w;
 }
-const taktText = () => { const w = taktSek(); return w < 60 ? w + " s" : w === 60 ? "1 min" : "5 min"; };
+const taktText = () => { const w = taktSek(); return w < 60 ? w + " s" : w === 60 ? (taktWahl() === "60" ? "Auto · 1 min" : "1 min") : "5 min"; };
 let taktTimer = null;
 function taktPlanen() {
   clearTimeout(taktTimer);
@@ -577,7 +577,6 @@ function anzeigen() {
     <div class="mini">Plan vom PC: ${datumZeit(erstellt)}${Z.umrechnungFehlt ? ` <span class="neg">· Umrechnung € / $ gerade nicht möglich – Anzeige in ${esc(a0.waehrung)}</span>` : ""}
       · ${Z.kursZeit ? `Kurse live${quellen ? " (" + esc(quellen) + ")" : ""} ${taktSek() < 60 ? Z.kursZeit.toLocaleTimeString("de-AT") : uhr(Z.kursZeit)}` : Z.laedt ? "Kurse werden geladen …" : "Kurse vom PC"}</div>
     <div class="takt"><span class="mini">Kurse alle</span><div class="seg" role="group" aria-label="Aktualisieren">${TAKTE.map(([k, l]) => `<button data-takt="${k}" class="${taktWahl() === k ? "an" : ""}">${l}</button>`).join("")}</div></div>
-    ${taktWahl() === "auto" ? `<div class="mini">Auto: jede Sekunde, solange offene Kauf-Orders angezeigt werden – sonst jede Minute.</div>` : ""}
     ${Z.fehler ? `<div class="fehler">${esc(Z.fehler)}</div>` : ""}
     ${ausgefKarte()}
     ${entryKarte(lage)}
