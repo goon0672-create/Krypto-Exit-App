@@ -353,7 +353,7 @@ async function limitPruefen() {
   limitSpeichern();
   if (neu.length) {
     if (BEN.an && BEN.limit) melden(neu.length === 1 ? `Limit-Order vermutlich ausgeführt: ${neu[0].token} EX${neu[0].nr}` : `${neu.length} Limit-Orders vermutlich ausgeführt`,
-      neu.slice(0, 4).map(x => `${x.token} EX${x.nr} · ${fS(x.menge)} Stück · Ziel ${fK(x.ziel_kurs)}`).join(" · "), "limit");
+      neu.slice(0, 4).map(x => `${x.token} EX${x.nr} · ${fS(x.menge)} Stück · Ziel ${fK(x.ziel_kurs)}`).join(" · "), "limit", "limit");
     anzeigen();
   }
 }
@@ -493,27 +493,54 @@ function entryKarte(lage) {
 }
 
 // ---------------------------------------------------------------- Benachrichtigungen (nur solange die Seite offen ist)
-const BEN_KEY = "kea_handy_benach_" + REPO, GEM_KEY = "kea_handy_gemeldet_" + REPO;
-const BEN = Object.assign({ an: false, entry: true, exit: true, limit: true, kauf: true }, JSON.parse(localStorage.getItem(BEN_KEY) || "{}"));
+const BEN_KEY = "kea_handy_benach_" + REPO, GEM_KEY = "kea_handy_gemeldet2_" + REPO;
+const BEN = (() => {                                              // ab 06.12.2026: jedes Ereignis einzeln (alte Schalter werden übernommen)
+  const alt = JSON.parse(localStorage.getItem(BEN_KEY) || "{}");
+  const b = Object.assign({ an: false, entry: true, exitNeu: alt.exit ?? true, exitZiel: alt.exit ?? true, limit: true,
+                            kaufNah: alt.kauf ?? true, kaufAm: alt.kauf ?? true, kaufAusg: alt.kauf ?? true }, alt);
+  delete b.exit; delete b.kauf; return b;
+})();
 let GEMELDET = JSON.parse(localStorage.getItem(GEM_KEY) || "null");   // null = erster Durchlauf: nur merken, nicht melden
 const benSpeichern = () => localStorage.setItem(BEN_KEY, JSON.stringify(BEN));
 const benErlaubnis = () => !("Notification" in window) ? "fehlt" : Notification.permission;
+// Töne: Verkauf = hell/Kasse · Kauf = tief/absteigend. Spielt nur, solange die Seite offen ist.
 let tonCtx = null;
-function piep() {
-  try {
-    tonCtx = tonCtx || new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.18].forEach((t, i) => {
-      const o = tonCtx.createOscillator(), g = tonCtx.createGain();
-      o.frequency.value = i ? 660 : 880; o.connect(g); g.connect(tonCtx.destination);
-      g.gain.setValueAtTime(0.0001, tonCtx.currentTime + t); g.gain.exponentialRampToValueAtTime(0.3, tonCtx.currentTime + t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, tonCtx.currentTime + t + 0.16);
-      o.start(tonCtx.currentTime + t); o.stop(tonCtx.currentTime + t + 0.17);
-    });
-  } catch { /* ohne Ton */ }
-  try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch { /* egal */ }
+const ac = () => (tonCtx = tonCtx || new (window.AudioContext || window.webkitAudioContext)());
+function ton(f, start, dauer, { typ = "sine", laut = 0.25, glocke = false } = {}) {
+  const c = ac(), t0 = c.currentTime + start;
+  const teile = glocke ? [[1, 1], [2.01, 0.35], [3.02, 0.15], [4.17, 0.08]] : [[1, 1]];
+  for (const [mul, anteil] of teile) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = typ; o.frequency.value = f * mul;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(laut * anteil, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dauer);
+    o.connect(g).connect(c.destination); o.start(t0); o.stop(t0 + dauer + 0.05);
+  }
 }
-async function melden(titel, text, tag) {
-  piep();
+const TOENE = {
+  exitNeu:  { name: "Exit kommt neu in Reichweite", ton: "ein heller Ton", dauer: 0.5, spiel() { ton(988, 0, 0.35, { laut: 0.28 }); }, v: [120] },
+  exitZiel: { name: "Exit-Ziel erreicht – jetzt verkaufbar", ton: "Kassen-Klingeln", dauer: 1.1, spiel: () => TOENE.limit.spiel(), v: [80, 60, 80] },
+  limit:    { name: "Verkaufs-Limit vermutlich ausgeführt", ton: "Kassen-Klingeln", dauer: 1.1, spiel() { ton(1319, 0, 0.7, { glocke: true, laut: 0.22 }); ton(1760, 0.13, 0.9, { glocke: true, laut: 0.22 }); }, v: [80, 60, 80] },
+  entry:    { name: "Token fällt in den Entry-Bereich", ton: "absteigende Tonfolge", dauer: 0.9, spiel() { [784, 659, 523].forEach((f, i) => ton(f, i * 0.16, i === 2 ? 0.45 : 0.2, { laut: 0.26 })); }, v: [300, 80, 80, 60, 80] },
+  kaufNah:  { name: "Kauf-Limit nah dran", ton: "„bip-bip“ laut", dauer: 0.5, spiel() { ton(587, 0, 0.14, { laut: 0.42 }); ton(587, 0.2, 0.14, { laut: 0.42 }); }, v: [80, 80, 80] },
+  kaufAm:   { name: "Kauf-Limit – Kurs am Limit", ton: "schnelles Dreifach-Piepen", dauer: 0.6, spiel() { [0, 0.12, 0.24].forEach(t => ton(1175, t, 0.08, { typ: "square", laut: 0.08 })); }, v: [70, 50, 70, 50, 70] },
+  kaufAusg: { name: "Kauf-Limit ausgeführt", ton: "„Ding-Dong“", dauer: 1.6, spiel() { ton(659, 0, 0.9, { glocke: true, laut: 0.24 }); ton(523, 0.45, 1.1, { glocke: true, laut: 0.24 }); }, v: [500] },
+};
+const TON_REIHE = ["exitNeu", "exitZiel", "limit", "entry", "kaufNah", "kaufAm", "kaufAusg"];
+let tonFrei = 0;                                                    // mehrere Ereignisse: Töne nacheinander, nicht übereinander
+function spielTon(art) {
+  const t = TOENE[art]; if (!t) return;
+  const warte = Math.max(0, tonFrei - Date.now());
+  tonFrei = Date.now() + warte + t.dauer * 1000 + 400;
+  setTimeout(() => {
+    try { const c = ac(); if (c.state === "suspended") c.resume(); t.spiel(); } catch { /* ohne Ton */ }
+    try { navigator.vibrate && navigator.vibrate(t.v); } catch { /* egal */ }
+  }, warte);
+}
+function piep() { spielTon("exitNeu"); }
+async function melden(titel, text, tag, art) {
+  spielTon(art || "exitNeu");
   Z.letzteMeldung = { titel, text, zeit: new Date() };
   if (benErlaubnis() === "granted") {
     const opt = { body: text, tag, renotify: true, icon: (typeof LOGO !== "undefined" ? LOGO : undefined) };
@@ -525,22 +552,29 @@ function benPruefen(liste, lage, ko) {
   const jetzt = new Set();
   (ko || []).forEach(o => { if (o.status === "ausgefuehrt") jetzt.add(`KA:${o.id}`); else if (o.erreicht) jetzt.add(`KE:${o.id}`); else if (o.nah) jetzt.add(`KN:${o.id}`); });
   lage.filter(e => e.unter).forEach(e => jetzt.add(`E:${e.token}:${e.entry_roh ?? e.entry}`));
-  liste.forEach(({ x }) => jetzt.add(`X:${x.id}`));
+  liste.forEach(({ x, r }) => { jetzt.add(`X:${x.id}`); if (r.abstand === 0) jetzt.add(`XZ:${x.id}`); });
   if (GEMELDET === null) { GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET)); return; }
-  const alt = new Set(GEMELDET), neu = [...jetzt].filter(k => !alt.has(k));
+  const alt = new Set(GEMELDET), neu = new Set([...jetzt].filter(k => !alt.has(k)));
   GEMELDET = [...jetzt]; localStorage.setItem(GEM_KEY, JSON.stringify(GEMELDET));   // was herausfällt, wird später wieder gemeldet
   if (!BEN.an || !Z.kursZeit) return;
-  const ent = lage.filter(e => e.unter && neu.includes(`E:${e.token}:${e.entry_roh ?? e.entry}`));
-  const ex = liste.filter(({ x }) => neu.includes(`X:${x.id}`));
-  if (BEN.entry && ent.length) melden(ent.length === 1 ? `Entry erreicht: ${ent[0].token}` : `Entry erreicht: ${ent.map(e => e.token).join(", ")}`,
-    ent.map(e => `${e.token} ${fK(e.kurs)} ≤ Entry ${fK(e.entry)}${e.zonen ? ` (Zone ${e.zone_nr})` : ""}`).join(" · "), "entry");
-  const kn = (ko || []).filter(o => [`KA:${o.id}`, `KE:${o.id}`, `KN:${o.id}`].some(k => neu.includes(k)));
-  if (BEN.kauf && kn.length) {
-    const txt = o => o.status === "ausgefuehrt" ? `${o.token} ausgeführt (${o.boerse})` : `${o.token} ${o.erreicht ? "Kurs am Limit" : "nah dran " + fP(o.abstand)} · Limit ${fK(o.limit)}`;
-    melden(kn.length === 1 ? `Kauf-Limit: ${txt(kn[0])}` : `${kn.length} Kauf-Limits`, kn.slice(0, 4).map(txt).join(" · "), "kauf");
-  }
-  if (BEN.exit && ex.length) melden(ex.length === 1 ? `Exit in Reichweite: ${ex[0].x.token} EX${ex[0].x.nr}` : `${ex.length} Exits neu in Reichweite`,
-    ex.slice(0, 4).map(({ x, r }) => `${x.token} EX${x.nr} ${r.abstand === 0 ? "Ziel erreicht" : "noch " + fP(r.abstand)}`).join(" · "), "exit");
+  const sammel = (art, l, titel1, titelN, txt) => {
+    if (!BEN[art] || !l.length) return;
+    melden(l.length === 1 ? titel1(l[0]) : titelN(l), l.slice(0, 4).map(txt).join(" · "), art, art);
+  };
+  // Verkaufsseite
+  const zielNeu = liste.filter(({ x }) => neu.has(`XZ:${x.id}`));
+  sammel("exitZiel", zielNeu, ({ x }) => `Ziel erreicht: ${x.token} EX${x.nr}`, l => `${l.length} Exits am Ziel`,
+    ({ x, r }) => `${x.token} EX${x.nr} ${fK(r.kurs ?? x.ziel_kurs)} ≥ ${fK(x.ziel_kurs)}`);
+  const exNeu = liste.filter(({ x }) => neu.has(`X:${x.id}`) && !neu.has(`XZ:${x.id}`));
+  sammel("exitNeu", exNeu, ({ x }) => `Exit in Reichweite: ${x.token} EX${x.nr}`, l => `${l.length} Exits neu in Reichweite`,
+    ({ x, r }) => `${x.token} EX${x.nr} noch ${fP(r.abstand)}`);
+  // Kaufseite
+  sammel("entry", lage.filter(e => e.unter && neu.has(`E:${e.token}:${e.entry_roh ?? e.entry}`)), e => `Entry erreicht: ${e.token}`,
+    l => `Entry erreicht: ${l.map(e => e.token).join(", ")}`, e => `${e.token} ${fK(e.kurs)} ≤ Entry ${fK(e.entry)}${e.zonen ? ` (Zone ${e.zone_nr})` : ""}`);
+  const k = p => (ko || []).filter(o => neu.has(`${p}:${o.id}`));
+  sammel("kaufAusg", k("KA"), o => `Kauf-Limit ausgeführt: ${o.token}`, l => `${l.length} Kauf-Limits ausgeführt`, o => `${o.token} · ${o.boerse} · Limit ${fK(o.limit)}`);
+  sammel("kaufAm", k("KE"), o => `Kauf-Limit: ${o.token} Kurs am Limit`, l => `${l.length} Kauf-Limits am Limit`, o => `${o.token} ${fK(o.kurs)} ≤ Limit ${fK(o.limit)} (${o.boerse})`);
+  sammel("kaufNah", k("KN"), o => `Kauf-Limit nah dran: ${o.token}`, l => `${l.length} Kauf-Limits nah dran`, o => `${o.token} noch ${fP(o.abstand)} bis ${fK(o.limit)}`);
 }
 function glockeHtml() {
   const erl = benErlaubnis();
@@ -548,10 +582,10 @@ function glockeHtml() {
     : erl === "fehlt" ? "Dieser Browser kann keine Benachrichtigungen – nur Ton und Vibration" : "Beim Einschalten fragt das Handy einmal um Erlaubnis";
   return Z.glockeOffen ? `<div class="karte klein" id="glockeKarte">
     <label style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><input type="checkbox" id="benAn" ${BEN.an ? "checked" : ""}> <b>Benachrichtigungen an</b></label>
-    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benEntry" ${BEN.entry ? "checked" : ""}> Token fällt in den Entry-Bereich</label>
-    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benExit" ${BEN.exit ? "checked" : ""}> Exit kommt neu in Reichweite</label>
-    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benLimit" ${BEN.limit ? "checked" : ""}> Limit-Order vermutlich ausgeführt</label>
-    <label style="display:flex;gap:8px;align-items:center;margin-left:22px"><input type="checkbox" id="benKauf" ${BEN.kauf ? "checked" : ""}> Kauf-Limit nah dran, erreicht oder ausgeführt</label>
+    ${TON_REIHE.map((art, i) => `${i === 0 ? `<div class="mini" style="margin:4px 0 2px 22px">🔼 Verkauf – hell, Kasse</div>` : i === 3 ? `<div class="mini" style="margin:8px 0 2px 22px">🔽 Kauf – tief, absteigend</div>` : ""}
+      <div style="display:flex;gap:8px;align-items:center;margin-left:22px;padding:2px 0">
+        <label style="display:flex;gap:8px;align-items:center;flex:1"><input type="checkbox" data-ben="${art}" ${BEN[art] ? "checked" : ""}> <span>${TOENE[art].name}<br><span class="mini">${TOENE[art].ton}</span></span></label>
+        <button data-hoer="${art}" aria-label="Ton anhören" style="padding:4px 10px;font-size:13px">▶</button></div>`).join("")}
     <div class="mini" style="margin-top:6px">${st}. Kommt nur, solange diese Seite offen ist (auch im Hintergrund). Schläft das Handy länger, prüft es erst beim Öffnen wieder.</div>
     <button id="benTest" style="margin-top:8px;padding:6px 12px;font-size:13px">Test-Benachrichtigung</button></div>` : "";
 }
@@ -563,10 +597,8 @@ function glockeBinden() {
     if (BEN.an && benErlaubnis() === "default") { try { await Notification.requestPermission(); } catch { /* egal */ } }
     piep(); anzeigen();
   };
-  $("#benEntry").onchange = ev => { BEN.entry = ev.target.checked; benSpeichern(); };
-  $("#benExit").onchange = ev => { BEN.exit = ev.target.checked; benSpeichern(); };
-  $("#benLimit").onchange = ev => { BEN.limit = ev.target.checked; benSpeichern(); };
-  $("#benKauf").onchange = ev => { BEN.kauf = ev.target.checked; benSpeichern(); };
+  document.querySelectorAll("[data-ben]").forEach(c => c.onchange = () => { BEN[c.dataset.ben] = c.checked; benSpeichern(); });
+  document.querySelectorAll("[data-hoer]").forEach(b => b.onclick = () => spielTon(b.dataset.hoer));
   $("#benTest").onclick = () => melden("Test: Exits in Reichweite", "So sieht eine Benachrichtigung aus.", "test");
 }
 
