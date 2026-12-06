@@ -370,8 +370,14 @@ function ausgefKarte() {
 }
 
 // ---------------------------------------------------------------- Kästen auf-/zuklappen (ab 06.12.2026)
-// Tipp auf die Überschrift klappt zu/auf. Nur für diese Sitzung gemerkt – beim Neuladen ist alles wieder offen.
-const ZU = new Set();
+// Tipp auf die Überschrift klappt zu/auf. Beim Öffnen/Neuladen ist alles ZUGEKLAPPT (nur Kurzzeilen).
+// Wird etwas Wichtiges neu (Kurs am Limit, Kauf ausgeführt, Token neu im Entry, Exit neu am Ziel …), klappt der Kasten von selbst auf.
+const ZU = new Set(["limit", "entry", "kauf", "kausg", "summe", "todo"]);
+function wichtigPruefen(w) {
+  if (!Z.kursZeit) return;                                         // erst mit Live-Kursen vergleichen
+  if (Z.wichtig) for (const [k, l] of Object.entries(w)) if (l.some(v => !Z.wichtig[k].includes(v))) ZU.delete(k);
+  Z.wichtig = w;
+}
 function klapp(id, titel, rechts, kurz, inhalt) {
   const zu = ZU.has(id);
   return `<div class="klapp-kopf" data-klapp="${id}" role="button" aria-expanded="${!zu}">
@@ -577,6 +583,13 @@ function anzeigen() {
   const lage = entryLage(), ko = koLage();
   Z.koOffen = ko.some(o => o.status === "offen");                // Auto: 1 s, sobald offene Kauf-Orders angezeigt werden
   const erreicht = liste.filter(e => e.r.abstand === 0);
+  wichtigPruefen({
+    kauf: ko.filter(o => o.status === "offen" && o.erreicht).map(o => o.id),
+    kausg: ko.filter(o => o.status === "ausgefuehrt" && !KO_GESEHEN.has(o.id)).map(o => o.id),
+    entry: lage.filter(e => e.unter).map(e => e.token),
+    summe: erreicht.map(e => e.x.id),
+    limit: Z.auszug.exits.filter(x => x.status === "order" && AUSGEF[x.id] && !GESEHEN.has(x.id)).map(x => x.id),
+  });
   if (Z.kursZeit) benPruefen(liste, lage, ko);
   const todo = [
     zaehl("senden") && `<div style="color:var(--rot);font-weight:600">➤ ${zaehl("senden")} × an Börse senden</div>${sendenSumme(a.exits)}`,
