@@ -423,7 +423,7 @@ function koKarten(ko) {
   const gebunden = offen.reduce((s, o) => s + (o.betrag || 0) * (1 - (o.gefuellt_pct || 0) / 100), 0);
   const nNah = offen.filter(o => o.nah).length, nAm = offen.filter(o => o.erreicht).length;
   const kurzKo = [nAm && `<span class="chip c-gruen">${nAm} am Limit</span>`, nNah && `<span class="chip c-gelb">${nNah} nah dran</span>`].filter(Boolean).join(" ")
-    || `nächste: ${esc(offen[0].token)} noch ${offen[0].abstand === null ? "–" : fP(offen[0].abstand)}`;
+    || (offen.length ? `nächste: ${esc(offen[0].token)} noch ${offen[0].abstand === null ? "–" : fP(offen[0].abstand)}` : "");
   return (offen.length ? `<div class="karte kauf">${klapp("kauf", `🛒 ${offen.length} offene Kauf-Order${offen.length === 1 ? "" : "s"}`,
       Z.kursZeit ? `↻ ${taktText()}${Date.now() < Z.bremseBis && taktSek() === 5 ? " (Kraken bremst)" : ""}` : "Kurse vom PC", kurzKo, `
       ${offen.map(o => `<div class="ko"><div><div class="t">${esc(o.token)} · ${esc(o.boerse)}</div>
