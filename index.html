@@ -42,6 +42,17 @@
   .zeile span:first-child{color:var(--text2)} .zahl{font-variant-numeric:tabular-nums;text-align:right}
   .ziel{display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;padding-top:6px;border-top:1px solid var(--linie)}
   .ziel b{font-size:18px}
+  .chart-knopf{background:transparent;border:1px solid var(--linie);color:var(--text2);font-size:12.5px;padding:4px 10px;border-radius:999px;margin-top:8px}
+  .chart-knopf.an{border-color:var(--blau);color:var(--blau)}
+  .ko .chart-knopf,.zeile .chart-knopf{margin-top:2px;padding:2px 8px;font-size:12px}
+  .chart-box{margin-top:8px;background:var(--karte);border:1px solid var(--linie);border-radius:12px;padding:8px;color:var(--text)}
+  .chart-leiste{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;font-size:12.5px}
+  .chart-leiste .tf{display:flex;gap:3px;flex-wrap:wrap}
+  .chart-leiste .tf button{padding:3px 7px;font-size:12px;border-radius:7px}
+  .chart-leiste .tf button.an{background:var(--text);color:var(--bg)}
+  .chart-leiste label{display:flex;gap:4px;align-items:center;white-space:nowrap}
+  .chart-flaeche{height:280px;position:relative}
+  .chart-info{font-size:11.5px;color:var(--text2);margin-top:4px}
   .jetzt-knopf{width:100%;display:flex;justify-content:space-between;margin-top:8px;font-size:13.5px;color:var(--text2);padding:8px 10px}
   .jetzt{background:var(--grau-bg);border-radius:10px;padding:8px 10px;margin-top:6px}
   .pos{color:var(--gruen)} .neg{color:var(--rot)}
@@ -415,7 +426,7 @@ function koKarten(ko) {
       Z.kursZeit ? `↻ ${taktText()}${Date.now() < Z.bremseBis && taktSek() === 5 ? " (Kraken bremst)" : ""}` : "Kurse vom PC", kurzKo, `
       ${offen.map(o => `<div class="ko"><div><div class="t">${esc(o.token)} · ${esc(o.boerse)}</div>
           <div class="s">${fS(o.menge)} ${esc(o.token)} · ${fB(o.betrag)}${zone(o)}${o.gefuellt_pct > 0 ? ` · ${fZ(o.gefuellt_pct, 0)} % gefüllt` : ""}</div></div>
-        <div class="zahl"><div class="t">${o.limit ? fK(o.limit) : fZ(o.limit_boerse) + " " + esc(o.quote)}</div>${chip(o)}<div class="s">${fK(o.kurs)} · ${esc(o.quelle)}</div></div></div>`).join("")}
+        <div class="zahl"><div class="t">${o.limit ? fK(o.limit) : fZ(o.limit_boerse) + " " + esc(o.quote)}</div>${chip(o)}<div class="s">${fK(o.kurs)} · ${esc(o.quelle)}</div>${chartKnopf(o.token, "k:" + o.id)}</div></div>${chartPlatz(o.token, "k:" + o.id)}`).join("")}
       <div class="klein" style="margin-top:6px;opacity:.9">Gebunden: <b>${fB(gebunden)}</b> · Stand vom PC ${esc(a.kauforders_stand || "–")}${(a.kauforders_fehler || []).length ? ` · <span style="color:var(--rot)">${esc(a.kauforders_fehler.join(", "))} nicht lesbar</span>` : ""}</div>`)}
     </div>` : "")
     + (ausg.length ? `<div class="karte ausgef">${klapp("kausg", "✔ Kauf-Limit ausgeführt", "", ausg.map(o => esc(o.token)).join(" · "), `<div style="margin-top:4px"></div>
@@ -487,7 +498,7 @@ function entryKarte(lage) {
   return (unter.length ? `<div class="karte entry">${klapp("entry", `⬇ ${unter.length} Token im Entry-Bereich`, "",
       unter.map(e => esc(e.token) + (!e.unter_entry_pc ? " (neu)" : "")).join(" · "), `<div style="margin-top:4px"></div>
       ${unter.map(e => `<div class="zeile"><span>${esc(e.token)}${!e.unter_entry_pc ? ` <span class="chip" style="background:var(--karte);color:var(--gelb)">neu</span>` : ""}</span>
-        <span class="zahl">${fK(e.kurs)}${e.live ? "" : "*"} ≤ ${fK(e.entry)}${e.zonen ? ` · Zone ${e.zone_nr} von ${e.zonen}` : ""}</span></div>`).join("")}
+        <span class="zahl">${fK(e.kurs)}${e.live ? "" : "*"} ≤ ${fK(e.entry)}${e.zonen ? ` · Zone ${e.zone_nr} von ${e.zonen}` : ""} ${chartKnopf(e.token, "e:" + e.token)}</span></div>${chartPlatz(e.token, "e:" + e.token)}`).join("")}
       <div class="klein" style="margin-top:4px">Nachkauf prüfen${unter.some(e => e.zonen) ? " – danach in der App „Erledigt – nächste Zone“" : ""}</div>`)}</div>` : "")
     + (nah.length ? `<div class="mini" style="margin:6px 2px 0">Nah am Entry: ${nah.map(e => `${esc(e.token)} ${fK(e.kurs)} (noch ${fP(e.ueber)} bis ${fK(e.entry)})`).join(" · ")}</div>` : "");
 }
@@ -674,6 +685,7 @@ function anzeigen() {
     localStorage.setItem(TAKT_KEY, b.dataset.takt); anzeigen(); kurseHolen(true).finally(taktPlanen);
   });
   glockeBinden();
+  chartsEinhaengen();
   $("#ab").onclick = () => { localStorage.removeItem(SPEICHER); Z.auszug = Z.roh = Z.k = null; Z.offen.clear(); anmeldenZeigen(); };
   document.querySelectorAll("[data-jetzt]").forEach(b => b.onclick = () => {
     const id = b.dataset.jetzt; Z.offen.has(id) ? Z.offen.delete(id) : Z.offen.add(id); anzeigen();
@@ -716,7 +728,204 @@ function exitKarte(x, r) {
       <div class="zeile"><span>Reingewinn</span><span class="zahl ${j.rein >= 0 ? "pos" : "neg"}">${fB(j.rein)}</span></div>
       <div class="zeile" style="border-top:1px solid var(--linie);margin-top:4px;padding-top:5px"><span style="color:var(--text);font-weight:600">Netto jetzt</span><b class="zahl">${fB(j.netto)}</b></div>
     </div>` : ""}
+    ${chartKnopf(x.token, "x:" + x.id)}${chartPlatz(x.token, "x:" + x.id)}
   </div>`;
+}
+
+// ---------------------------------------------------------------- Charts je Token (ab 07.12.2026)
+// Knopf „📈 Chart“ bei Exits, Entries und Kauf-Orders. Pro Token nur EIN Chart; beim Öffnen der Seite alle zu.
+// Kerzen: Kraken → Binance → Bitvavo → OKX (öffentlich). Linien aus deinem Auszug: Exits, Entry, Kauf-Limits, Kaufkurse.
+const TF = [["1", "1 min"], ["5", "5 min"], ["15", "15 min"], ["60", "1 h"], ["240", "4 h"], ["1440", "1 Tag"], ["10080", "1 Woche"]];
+const TF_KEY = "kea_handy_chart_tf_" + REPO, LIN_KEY = "kea_handy_chartlinien_" + REPO;
+const CH = { offen: new Map(), boxen: new Map(), lib: null,
+  tf: localStorage.getItem(TF_KEY) || "240",
+  lin: Object.assign({ exits: true, entry: true, kauflimit: true, kaufkurse: true, kurs: true }, ladeJ(LIN_KEY, {})) };
+const dunkel = () => matchMedia("(prefers-color-scheme: dark)").matches;
+function chartKnopf(token, ort) {
+  const an = CH.offen.get(token) === ort;
+  return `<button class="chart-knopf ${an ? "an" : ""}" data-chart="${esc(token)}" data-ort="${esc(ort)}">📈 Chart ${an ? "▴" : "▾"}</button>`;
+}
+const chartPlatz = (token, ort) => CH.offen.get(token) === ort ? `<div data-chart-platz="${esc(token)}"></div>` : "";
+function chartLib() {
+  if (window.LightweightCharts) return Promise.resolve();
+  if (!CH.lib) CH.lib = new Promise((ok, f) => {
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js";
+    sc.onload = ok; sc.onerror = () => { CH.lib = null; f(new Error("Chart-Bibliothek nicht erreichbar")); };
+    document.head.appendChild(sc);
+  });
+  return CH.lib;
+}
+const BN_TF = { 1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d", 10080: "1w" };
+const BV_TF = { 1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d", 10080: "1W" };
+const OK_TF = { 1: "1m", 5: "5m", 15: "15m", 60: "1H", 240: "4H", 1440: "1Dutc", 10080: "1Wutc" };
+const kerze = (t, o, h, l, c) => ({ time: Math.floor(t), open: +o, high: +h, low: +l, close: +c });
+async function kerzenHolen(token, tf, wc) {
+  // 1) Kraken
+  try {
+    if (!KR_PAAR[wc]) await holKraken([token], wc);
+    const paar = KR_PAAR[wc] && KR_PAAR[wc][token];
+    if (paar) {
+      const j = await (await mitZeit(`https://api.kraken.com/0/public/OHLC?pair=${paar}&interval=${tf}`, 10000)).json();
+      const r = j.result && Object.entries(j.result).find(([k]) => k !== "last");
+      if (r && r[1].length) return { quelle: "Kraken", k: r[1].map(x => kerze(x[0], x[1], x[2], x[3], x[4])) };
+    }
+  } catch { /* nächste Börse */ }
+  // 2) Binance
+  try {
+    for (const q of wc === "EUR" ? ["EUR"] : ["USDT", "USDC"]) {
+      const d = await binanceJson(`/api/v3/klines?symbol=${token}${q}&interval=${BN_TF[tf]}&limit=500`).catch(() => null);
+      if (Array.isArray(d) && d.length) return { quelle: "Binance", k: d.map(x => kerze(x[0] / 1000, x[1], x[2], x[3], x[4])) };
+    }
+  } catch { /* nächste Börse */ }
+  // 3) Bitvavo (nur €-Märkte; im $-Modus umgerechnet)
+  try {
+    const f = wc === "EUR" ? 1 : Z.eurusd > 0 ? Z.eurusd : null;
+    if (f) {
+      const d = await (await mitZeit(`https://api.bitvavo.com/v2/${token}-EUR/candles?interval=${BV_TF[tf]}&limit=500`, 10000)).json();
+      if (Array.isArray(d) && d.length) return { quelle: "Bitvavo", k: d.reverse().map(x => kerze(x[0] / 1000, x[1] * f, x[2] * f, x[3] * f, x[4] * f)) };
+    }
+  } catch { /* nächste Börse */ }
+  // 4) OKX
+  try {
+    for (const q of wc === "EUR" ? ["EUR"] : ["USDT", "USDC"]) {
+      const j = await (await mitZeit(`https://www.okx.com/api/v5/market/candles?instId=${token}-${q}&bar=${OK_TF[tf]}&limit=300`, 10000)).json();
+      if (j.data && j.data.length) return { quelle: "OKX", k: j.data.reverse().map(x => kerze(x[0] / 1000, x[1], x[2], x[3], x[4])) };
+    }
+  } catch { /* nichts gefunden */ }
+  return null;
+}
+// Beschriftung LINKS im Chart (wie am PC) für Kauf-Limits
+class LinksText {
+  constructor() { this.texte = []; this.serie = null; this.neu = null; }
+  attached(p) { this.serie = p.series; this.neu = p.requestUpdate; }
+  detached() { this.serie = null; }
+  setzen(t) { this.texte = t; if (this.neu) this.neu(); }
+  updateAllViews() {}
+  paneViews() {
+    const self = this;
+    return [{ zOrder: () => "top", renderer: () => ({ draw(target) {
+      if (!self.serie || !self.texte.length) return;
+      target.useMediaCoordinateSpace(sc => {
+        const ctx = sc.context; ctx.font = "600 11px system-ui, -apple-system, sans-serif"; ctx.textBaseline = "middle";
+        self.texte.forEach(x => {
+          const y = self.serie.priceToCoordinate(x.preis);
+          if (y === null || y < 0 || y > sc.mediaSize.height) return;
+          const b = ctx.measureText(x.text).width + 12, h = 17, o = Math.round(y - h / 2);
+          const l = y > sc.mediaSize.height - 48 ? 48 : 4;           // unten links sitzt das TradingView-Zeichen
+          ctx.fillStyle = x.farbe; if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(l, o, b, h, 4); ctx.fill(); } else ctx.fillRect(l, o, b, h);
+          ctx.fillStyle = "#fff"; ctx.fillText(x.text, l + 6, o + h / 2 + 0.5);
+        });
+      });
+    } }) }];
+  }
+}
+function chartLeiste(box, token) {
+  const hat = {
+    exits: Z.auszug.exits.some(x => x.token === token),
+    entry: (Z.auszug.entries || []).some(e => e.token === token && e.entry > 0),
+    kauflimit: (Z.auszug.kauforders || []).some(o => o.token === token && o.status === "offen" && o.limit),
+    kaufkurse: Z.auszug.exits.some(x => x.token === token && x.kaufkurs > 0), kurs: true };
+  const namen = { exits: "Exits", entry: "Entry", kauflimit: "Kauf-Limits", kaufkurse: "Kaufkurse", kurs: "Kurs" };
+  box.querySelector(".chart-leiste").innerHTML = `<div class="tf">${TF.map(([k, l]) => `<button data-tf="${k}" class="${CH.tf === k ? "an" : ""}">${l}</button>`).join("")}</div>
+    ${Object.keys(namen).filter(k => hat[k]).map(k => `<label><input type="checkbox" data-lin="${k}" ${CH.lin[k] ? "checked" : ""}>${namen[k]}</label>`).join("")}`;
+  box.querySelectorAll("[data-tf]").forEach(b => b.onclick = () => {
+    CH.tf = b.dataset.tf; localStorage.setItem(TF_KEY, CH.tf);
+    CH.boxen.forEach((bx, t) => { chartLeiste(bx, t); chartDaten(t); });
+  });
+  box.querySelectorAll("[data-lin]").forEach(c => c.onchange = () => {
+    CH.lin[c.dataset.lin] = c.checked; localStorage.setItem(LIN_KEY, JSON.stringify(CH.lin));
+    CH.boxen.forEach((bx, t) => { chartLeiste(bx, t); chartLinien(t); });
+  });
+}
+function chartBox(token) {
+  if (CH.boxen.has(token)) return CH.boxen.get(token);
+  const box = document.createElement("div");
+  box.className = "chart-box";
+  box.innerHTML = `<div class="chart-leiste"></div><div class="chart-flaeche"><div class="mini" style="padding:10px">Chart wird geladen …</div></div><div class="chart-info"></div>`;
+  CH.boxen.set(token, box);
+  chartLeiste(box, token);
+  chartLib().then(() => {
+    if (!CH.boxen.has(token)) return;
+    const fl = box.querySelector(".chart-flaeche"); fl.innerHTML = "";
+    const d = dunkel(), txt = d ? "#c9d1dc" : "#3b4350", gitter = d ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.06)";
+    const chart = LightweightCharts.createChart(fl, { autoSize: true,
+      layout: { background: { color: "transparent" }, textColor: txt, fontSize: 11 },
+      grid: { vertLines: { color: gitter }, horzLines: { color: gitter } },
+      rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
+      localization: { locale: "de-AT", priceFormatter: v => new Intl.NumberFormat("de-AT", { minimumFractionDigits: box._nach ?? 2, maximumFractionDigits: box._nach ?? 2 }).format(v) },
+      handleScale: { axisPressedMouseMove: false } });
+    const serie = chart.addCandlestickSeries({ upColor: "#16a34a", downColor: "#dc2626", wickUpColor: "#16a34a", wickDownColor: "#dc2626", borderVisible: false,
+      // Linien in der Nähe des Kurses (−35 % … +50 %) immer im Bild halten, weiter entfernte nicht (sonst werden die Kerzen winzig)
+      autoscaleInfoProvider: orig => {
+        const r = orig(), k = box._c && box._c.kerzen.length ? box._c.kerzen[box._c.kerzen.length - 1].close : null;
+        if (!r || !k) return r;
+        const nah = (box._c.preise || []).filter(v => v > k * 0.65 && v < k * 1.5);
+        if (!nah.length) return r;
+        return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...nah) * 0.995, maxValue: Math.max(r.priceRange.maxValue, ...nah) * 1.005 } };
+      } });
+    const links = new LinksText(); if (serie.attachPrimitive) serie.attachPrimitive(links);
+    box._c = { chart, serie, links, linien: [], kerzen: [], zeit: 0 };
+    chartDaten(token);
+  }).catch(e => { box.querySelector(".chart-flaeche").innerHTML = `<div class="fehler" style="margin:8px">${esc(e.message)}</div>`; });
+  return box;
+}
+async function chartDaten(token) {
+  const box = CH.boxen.get(token); if (!box || !box._c) return;
+  const c = box._c, wc = Z.auszug.waehrung_code || "EUR", tf = CH.tf, nr = (c.nr = (c.nr || 0) + 1);
+  box.querySelector(".chart-info").textContent = "Kerzen werden geholt …";
+  const d = await kerzenHolen(token, tf, wc);
+  if (nr !== c.nr || !CH.boxen.has(token)) return;                // inzwischen anderer Zeitrahmen gewählt
+  if (!d) { c.serie.setData([]); box.querySelector(".chart-info").textContent = `Keine Kerzen für ${token} gefunden.`; return; }
+  const p = Math.max(...d.k.map(x => x.close));
+  const nach = p >= 1000 ? 2 : p >= 1 ? 4 : p >= 0.01 ? 6 : 8; box._nach = nach;
+  c.serie.applyOptions({ priceFormat: { type: "price", precision: nach, minMove: 1 / 10 ** nach } });
+  c.kerzen = d.k; c.quelle = d.quelle; c.tfSek = +tf * 60; c.zeit = Date.now(); c.wc = wc;
+  c.serie.setData(d.k);
+  chartLinien(token); chartLive(token);
+  box.querySelector(".chart-info").textContent = `${token} · ${TF.find(x => x[0] === tf)[1]} · Kerzen von ${d.quelle} · Zoomen mit zwei Fingern`;
+}
+function chartLinien(token) {
+  const box = CH.boxen.get(token); if (!box || !box._c) return;
+  const c = box._c; c.linien.forEach(l => c.serie.removePriceLine(l)); c.linien = [];
+  c.preise = [];
+  const neu = o => { c.preise.push(o.price); c.linien.push(c.serie.createPriceLine({ axisLabelVisible: true, lineWidth: 1, ...o })); };
+  if (CH.lin.exits) Z.auszug.exits.filter(x => x.token === token && x.ziel_kurs > 0)
+    .forEach(x => neu({ price: x.ziel_kurs, color: "#16a34a", lineStyle: x.status === "order" ? 0 : 2, lineWidth: 2, title: `EX${x.nr}${x.status === "order" ? " Order" : ""}` }));
+  if (CH.lin.entry) (Z.auszug.entries || []).filter(e => e.token === token && e.entry > 0)
+    .forEach(e => neu({ price: e.entry, color: "#d97706", lineWidth: 2, lineStyle: 0, title: e.zonen ? `Entry Z${e.zone_nr}` : "Entry" }));
+  if (CH.lin.kaufkurse) [...new Set(Z.auszug.exits.filter(x => x.token === token && x.kaufkurs > 0).map(x => +x.kaufkurs.toPrecision(8)))]
+    .forEach(k => neu({ price: k, color: "#3b82f6", lineStyle: 1, title: "Kauf" }));
+  const kl = [];
+  if (CH.lin.kauflimit) koLage().filter(o => o.token === token && o.status === "offen" && o.limit).forEach(o => {
+    neu({ price: o.limit, color: "#06b6d4", lineWidth: 3, lineStyle: 2, title: "" });
+    kl.push({ preis: o.limit, farbe: "#0891b2", text: `🛒 ${o.boerse}${o.abstand !== null ? " · " + fP(o.abstand) : ""}` });
+  });
+  c.links.setzen(kl);
+  c.serie.applyOptions({ priceLineVisible: CH.lin.kurs, lastValueVisible: CH.lin.kurs });
+}
+function chartLive(token) {                                       // letzte Kerze mit dem Live-Kurs weiterführen
+  const box = CH.boxen.get(token); if (!box || !box._c || !box._c.kerzen.length) return;
+  const c = box._c, live = Z.kurse[token];
+  if (Date.now() - c.zeit > 5 * 60000) return chartDaten(token);    // alle 5 Minuten frische Kerzen
+  if (!live || !(live.kurs > 0) || c.wc !== (Z.auszug.waehrung_code || "EUR")) return;
+  const jetzt = Math.floor(Date.now() / 1000), letzte = c.kerzen[c.kerzen.length - 1];
+  const start = c.tfSek >= 604800 ? letzte.time : Math.floor(jetzt / c.tfSek) * c.tfSek;
+  if (start > letzte.time) { const k = kerze(start, live.kurs, live.kurs, live.kurs, live.kurs); c.kerzen.push(k); c.serie.update(k); }
+  else { letzte.close = live.kurs; letzte.high = Math.max(letzte.high, live.kurs); letzte.low = Math.min(letzte.low, live.kurs); c.serie.update(letzte); }
+  chartLinien(token);
+}
+function chartsEinhaengen() {
+  document.querySelectorAll("[data-chart-platz]").forEach(pl => pl.appendChild(chartBox(pl.dataset.chartPlatz)));
+  document.querySelectorAll("[data-chart]").forEach(b => b.onclick = ev => {
+    ev.stopPropagation();
+    const t = b.dataset.chart, ort = b.dataset.ort;
+    if (CH.offen.get(t) === ort) {                                  // zu: Chart entfernen
+      CH.offen.delete(t); const bx = CH.boxen.get(t);
+      if (bx && bx._c) bx._c.chart.remove(); CH.boxen.delete(t);
+    } else CH.offen.set(t, ort);                                    // auf (oder an diese Stelle holen)
+    anzeigen();
+  });
 }
 
 // ---------------------------------------------------------------- Laden
@@ -740,6 +949,7 @@ async function kurseHolen(still = false) {
     auszugSetzen();                                                 // EUR/USD-Kurs von Kraken ist jetzt frisch
   } finally { Z.laedt = false; }
   anzeigen();
+  CH.offen.forEach((_, t) => chartLive(t));
   limitPruefen();
 }
 
