@@ -877,7 +877,8 @@ function chartBox(token) {
       autoscaleInfoProvider: orig => {
         const r = orig(), k = box._c && box._c.kerzen.length ? box._c.kerzen[box._c.kerzen.length - 1].close : null;
         if (!r || !k) return r;
-        const nah = (box._c.preise || []).filter(v => v > k * 0.65 && v < k * 1.5);
+        const oben = 1 + (Z.auszug && Z.auszug.grenze > 0 ? Z.auszug.grenze : 50) / 100 + 0.01;   // Reichweite-Grenze aus der App
+        const nah = (box._c.preise || []).filter(v => v > k * 0.65 && v < k * oben);
         if (!nah.length) return r;
         return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...nah) * 0.995, maxValue: Math.max(r.priceRange.maxValue, ...nah) * 1.005 } };
       } });
